@@ -1498,6 +1498,8 @@ input::placeholder { color: var(--muted); }
 .editor-property__value { margin-left: auto; color: var(--muted); font-size: var(--fs-ui); }
 .editor-property__action { flex: 0 0 auto; }
 .editor-property__panel { margin-top: var(--sp-3); }
+/* 零分类时的行内提示：紧跟置灰的下拉，不另起页面级空状态。 */
+.editor-category__hint { margin: 0; color: var(--muted); font-size: var(--fs-caption); }
 
 /* 低频设置仍用 details：容器一条上边线、每行一条下边线，避免相邻行叠成双线。 */
 .editor-groups { margin-top: var(--sp-3); border-top: 1px solid var(--line); }

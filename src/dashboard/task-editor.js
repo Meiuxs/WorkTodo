@@ -57,6 +57,7 @@ export function createTaskEditor({
   const submit = form.querySelector('[data-editor-submit]');
   const closeLabel = dialog.querySelector('[data-editor-close-label]');
   const category = field(form, 'categoryId');
+  const categoryHint = dialog.querySelector('[data-category-empty-hint]');
   const tagOptions = dialog.querySelector('[data-tag-options]');
   const newTag = dialog.querySelector('#new-tag');
   const tagMessage = dialog.querySelector('[data-tag-message]');
@@ -196,10 +197,18 @@ export function createTaskEditor({
     renderGroupSummaries();
   }
 
+  /* 一个分类都没有时，下拉里只剩占位项，点开弹出"没有选项的选项列表"会让用户
+     以为漏选了什么。此时整个下拉置灰，用行内提示指向设置里的创建入口；
+     "未设置分类"占位项只在有真实分类时出现，保留"清除分类"的能力。 */
   function populateCategories(categories, selectedId) {
-    category.innerHTML = '<option value="">未设置分类</option>'
-      + categories.map((item) => `<option value="${item.id}">${item.name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')}</option>`).join('');
+    const hasCategories = categories.length > 0;
+    category.innerHTML = hasCategories
+      ? '<option value="">未设置分类</option>'
+        + categories.map((item) => `<option value="${item.id}">${item.name.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;')}</option>`).join('')
+      : '<option value="">还没有分类</option>';
     category.value = selectedId ?? '';
+    category.disabled = !hasCategories;
+    categoryHint.hidden = hasCategories;
     renderGroupSummaries();
   }
 

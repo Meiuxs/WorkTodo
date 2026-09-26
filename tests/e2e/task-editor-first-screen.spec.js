@@ -7,7 +7,7 @@ async function createTodayTask(dashboard, title) {
   await expect(dashboard.getByRole('button', { name: title })).toBeVisible();
 }
 
-/* 测试库每次都是干净的，categoryId 下拉只有"未设置分类"一项，
+/* 测试库每次都是干净的，零分类时 categoryId 下拉置灰并展示行内空提示，
    要验证分类随选择变化就得先真的建一个分类。 */
 async function createList(dashboard, name) {
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
@@ -36,7 +36,6 @@ test('新建任务先显示基本信息和整理入口，低频字段默认收�
   await expect(editor.getByLabel('截止时间')).toBeHidden();
   await expect(editor.getByLabel('分类')).toBeVisible();
   await expect(editor.getByLabel('分类')).toHaveValue('');
-  await expect(editor.getByLabel('分类').locator('option').first()).toHaveText('未设置分类');
   await expect(editor.getByRole('link', { name: '在设置中管理' })).toHaveAttribute('href', './index.html#/settings?section=categories');
   await expect(editor.locator('[data-editor-group="category"] select[name="categoryId"]')).toBeVisible();
   await expect(editor.locator('[data-editor-group="tags"] [data-toggle-tags]')).toBeVisible();
@@ -66,10 +65,46 @@ test('任务详情直达分类设置，保留草稿并即时载入新分类', as
 
   await dashboard.bringToFront();
   const category = editor.getByLabel('分类');
-  await category.focus();
-  await expect(category.locator('option', { hasText: '项目' })).toBeAttached();
+
+  // 零分类时下拉是置灰的：聚焦刷新对禁用控件不成立，
+  // 回到工作台先取消关闭抽屉（快速输入框里的草稿仍在），再去设置建分类。
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(editor).toBeHidden();
+  await createList(dashboard, '项目');
+  await dashboard.getByRole('button', { name: '补充详情' }).click();
+  await expect(category.locator('option', { hasText: '项目' }).first()).toBeAttached();
   await category.selectOption({ label: '项目' });
   await expect(editor.getByLabel('任务名称')).toHaveValue('保留中的任务草稿');
+});
+
+test('零分类时下拉置灰并给出空提示，创建分类后重新打开抽屉恢复可选且占位项可清除分类', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await dashboard.getByLabel('记录一个新事项').fill('零分类任务');
+  await dashboard.getByRole('button', { name: '补充详情' }).click();
+
+  const editor = dashboard.locator('#task-editor');
+  const category = editor.getByLabel('分类');
+
+  // 一个分类都没有时，不该弹出只有占位项的"没有选项的选项列表"。
+  await expect(category).toBeDisabled();
+  await expect(category.locator('option')).toHaveCount(1);
+  await expect(editor.locator('[data-category-empty-hint]')).toBeVisible();
+
+  // 置灰的下拉不响应聚焦：先关闭抽屉（未填标题不触发放弃确认），再去设置建分类；
+  // 零分类任务只停留在快速输入框里，用"补充详情"重新打开抽屉即可看到刷新后的下拉。
+  await editor.getByRole('button', { name: '取消' }).click();
+  await expect(editor).toBeHidden();
+  await createList(dashboard, '项目');
+  await dashboard.getByRole('button', { name: '补充详情' }).click();
+  await expect(category).toBeEnabled();
+  await expect(editor.locator('[data-category-empty-hint]')).toBeHidden();
+
+  // 有真实分类后，占位项重新出现，承担"清除分类"的能力。
+  await expect(category.locator('option').first()).toHaveText('未设置分类');
+  await category.selectOption({ label: '项目' });
+  await expect(category).toHaveValue(/.+/);
+  await category.selectOption('');
+  await expect(category).toHaveValue('');
 });
 
 test('已有任务详情分层清楚，资料、子任务和时间仍保持低频折叠', async ({ extension }) => {
