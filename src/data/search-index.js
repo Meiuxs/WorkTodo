@@ -1,9 +1,9 @@
 export function normalizeSearchQuery(text) {
-  return (text ?? '').trim().toLocaleLowerCase();
+  return (text ?? '').trim().toLowerCase();
 }
 
 export function normalizeSearchText(title, description = '') {
-  return `${title ?? ''}\n${description ?? ''}`.toLocaleLowerCase();
+  return `${title ?? ''}\n${description ?? ''}`.toLowerCase();
 }
 
 export function createSearchGrams(title, description = '') {

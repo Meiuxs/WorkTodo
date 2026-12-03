@@ -44,3 +44,8 @@ test('搜索索引记录包含 taskId、去重 gram 与 revision', () => {
     },
   );
 });
+
+test('大小写归一化不依赖系统 locale', () => {
+  assert.equal(normalizeSearchQuery('  İSTANBUL  '), 'i̇stanbul');
+  assert.equal(normalizeSearchText('I', 'İ'), 'i\ni̇');
+});
