@@ -4581,6 +4581,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { runCli } from '../../cli/main.js';
+import { createCliContext } from '../../cli/context.js';
 
 const NOW = '2026-12-03T08:00:00.000Z';
 const CATEGORY_ID = '11111111-1111-4111-8111-111111111111';
@@ -4653,13 +4654,18 @@ test('import 扩展备份后数量一致，旧版 v2 模板可导入并可导出
 test('服务器运行时拒绝导入', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-'));
   try {
+    // 先把 schema 迁移到当前版本，否则 runCli 会在 openDatabase 阶段就因 server.lock
+    // 拒绝迁移，测不到 import.js 自己的检查分支。
+    const context = await createCliContext({ dataDir });
+    context.close();
     const file = path.join(dataDir, 'backup.json');
     await writeFile(file, '{}');
     await writeFile(path.join(dataDir, 'server.lock'), JSON.stringify({
       pid: process.pid, createdAt: '2026-12-03T08:00:00.000Z',
     }));
-    const { io } = capture();
+    const { out, io } = capture();
     assert.equal(await runCli(['import', file, '--json', '--data-dir', dataDir], io), 5);
+    assert.match(out.stderr, /服务器正在运行/);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
