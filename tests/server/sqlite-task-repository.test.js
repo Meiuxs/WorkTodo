@@ -429,6 +429,322 @@ test('SQLite createIfOccurrenceAbsent 返回已有任务并归一化唯一约束
   );
 }));
 
+test('SQLite permanentlyDelete 删除回收站任务及其事件、搜索索引与资料关联', () => withRepository(async ({ repo, connection }) => {
+  const task = { ...makeTask('t1', { title: '客户报价' }), trashedAt: NOW };
+  await seed(repo, [[task]]);
+  connection.db.prepare('INSERT INTO task_resources (taskId, resourceId, position, createdAt) VALUES (?, ?, ?, ?)')
+    .run('t1', 'r1', 0, NOW);
+  assert.ok(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 't1'").get().count > 0);
+
+  const deleted = await repo.permanentlyDelete('t1', 0);
+  assert.deepEqual(deleted, task);
+  assert.equal(await repo.get('t1'), undefined);
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM events WHERE taskId = 't1'").get().count, 0);
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 't1'").get().count, 0);
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM task_resources WHERE taskId = 't1'").get().count, 0);
+}));
+
+test('SQLite permanentlyDelete 校验 revision、回收站状态与子任务', () => withRepository(async ({ repo, connection }) => {
+  await seed(repo, [
+    [makeTask('active')],
+    [{ ...makeTask('parent'), trashedAt: NOW }],
+    [makeTask('child', { parentId: 'parent' })],
+  ]);
+
+  await assert.rejects(
+    () => repo.permanentlyDelete('active', 0),
+    (error) => error.name === 'ValidationError' && error.message === '只能永久删除回收站中的任务',
+  );
+  await assert.rejects(
+    () => repo.permanentlyDelete('parent', 0),
+    (error) => error.name === 'ValidationError' && error.message === '请先删除子任务后再永久删除父任务',
+  );
+  assert.ok(await repo.get('active'));
+  assert.ok(await repo.get('parent'));
+  assert.ok(await repo.get('child'));
+
+  await assert.rejects(
+    () => repo.permanentlyDelete('active', 9),
+    (error) => error.name === 'ConflictError' && error.taskId === 'active',
+  );
+  await assert.rejects(
+    () => repo.permanentlyDelete('missing', 0),
+    (error) => error.name === 'ConflictError' && error.taskId === 'missing',
+  );
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count, 3);
+}));
+
+test('SQLite deleteCreated 只撤销未开始任务且不触碰资料关联', () => withRepository(async ({ repo, connection }) => {
+  await seed(repo, [[makeTask('draft', { title: '草稿' })]]);
+  connection.db.prepare('INSERT INTO task_resources (taskId, resourceId, position, createdAt) VALUES (?, ?, ?, ?)')
+    .run('draft', 'r1', 0, NOW);
+
+  const deleted = await repo.deleteCreated('draft', 0);
+  assert.equal(deleted.id, 'draft');
+  assert.equal(deleted.title, '草稿');
+  assert.equal(await repo.get('draft'), undefined);
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM events WHERE taskId = 'draft'").get().count, 0);
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 'draft'").get().count, 0);
+  // IndexedDB 的 deleteCreated 不删除 taskResources，SQLite 保持一致。
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM task_resources WHERE taskId = 'draft'").get().count, 1);
+
+  await seed(repo, [
+    [{ ...makeTask('started'), lifecycle: 'in_progress' }],
+    [{ ...makeTask('trashed'), trashedAt: NOW }],
+  ]);
+  await assert.rejects(
+    () => repo.deleteCreated('started', 0),
+    (error) => error.name === 'ValidationError' && error.message === '只能撤销尚未开始的任务创建',
+  );
+  await assert.rejects(
+    () => repo.deleteCreated('trashed', 0),
+    (error) => error.name === 'ValidationError' && error.message === '只能撤销尚未开始的任务创建',
+  );
+  await assert.rejects(
+    () => repo.deleteCreated('started', 5),
+    (error) => error.name === 'ConflictError' && error.taskId === 'started',
+  );
+  assert.ok(await repo.get('started'));
+  assert.ok(await repo.get('trashed'));
+}));
+
+test('SQLite 分类创建、读取、排序与更新缺失校验', () => withRepository(async ({ repo }) => {
+  const created = await repo.createCategory({ id: 'c2', name: '  销售  ' });
+  assert.deepEqual(created, { id: 'c2', name: '销售' });
+  await repo.createCategory({ id: 'c1', name: '行政' });
+
+  assert.deepEqual((await repo.listCategories()).map((category) => category.id), ['c1', 'c2']);
+  assert.deepEqual(await repo.getCategory('c1'), { id: 'c1', name: '行政' });
+  assert.equal(await repo.getCategory('missing'), undefined);
+
+  const updated = await repo.updateCategory({ id: 'c1', name: ' 行政人事 ' });
+  assert.deepEqual(updated, { id: 'c1', name: '行政人事' });
+  assert.deepEqual(await repo.getCategory('c1'), { id: 'c1', name: '行政人事' });
+
+  await assert.rejects(
+    () => repo.updateCategory({ id: 'missing', name: '不存在' }),
+    (error) => error.name === 'ValidationError',
+  );
+  await assert.rejects(
+    () => repo.createCategory({ id: 'c2', name: '重复' }),
+    (error) => error.name === 'ConstraintError' && /c2/.test(error.message),
+  );
+  await assert.rejects(
+    () => repo.createCategory({ id: 'blank', name: '   ' }),
+    (error) => error.name === 'ValidationError',
+  );
+  await assert.rejects(
+    () => repo.createCategory({ id: '', name: '空 id' }),
+    (error) => error.name === 'ValidationError',
+  );
+}));
+
+test('SQLite deleteCategoryAndMoveTasks 迁移任务、递增 revision 并写入事件与搜索索引', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  await repo.createCategory({ id: 'c2', name: '售后' });
+  await seed(repo, [
+    [makeTask('t2', { title: '合同', categoryId: 'c1' })],
+    [makeTask('t1', { title: '报价', categoryId: 'c1' })],
+    [makeTask('t3', { title: '无关', categoryId: 'c2' })],
+  ]);
+
+  const migrated = await repo.deleteCategoryAndMoveTasks('c1', 'c2', {
+    updatedAt: NOW,
+    createEvent: (item) => ({
+      id: `m-${item.id}`,
+      taskId: item.id,
+      type: 'EDIT',
+      occurredAt: NOW,
+      detail: { fromCategoryId: 'c1', toCategoryId: 'c2' },
+    }),
+  });
+
+  assert.deepEqual(migrated.map(({ task }) => task.id), ['t1', 't2']);
+  for (const { task, event } of migrated) {
+    assert.equal(task.categoryId, 'c2');
+    assert.equal(task.revision, 1);
+    assert.equal(task.updatedAt, NOW);
+    assert.equal(event.taskId, task.id);
+    assert.equal(event.type, 'EDIT');
+  }
+
+  const moved = await repo.get('t1');
+  assert.equal(moved.categoryId, 'c2');
+  assert.equal(moved.revision, 1);
+  assert.equal((await repo.get('t3')).categoryId, 'c2');
+  assert.equal(await repo.getCategory('c1'), undefined);
+  const persisted = connection.db.prepare("SELECT data FROM events WHERE id = 'm-t1'").get();
+  assert.equal(JSON.parse(persisted.data).taskId, 't1');
+  assert.ok(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 't1'").get().count > 0);
+  assert.deepEqual((await repo.search('报价')).map((task) => task.id), ['t1']);
+}));
+
+test('SQLite deleteCategoryAndMoveTasks 拒绝未知分类、未知目标与无效事件工厂', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  await seed(repo, [[makeTask('t1', { categoryId: 'c1' })]]);
+  const eventFactory = (item) => ({ id: `m-${item.id}`, taskId: item.id, type: 'EDIT', occurredAt: NOW, detail: null });
+
+  await assert.rejects(
+    () => repo.deleteCategoryAndMoveTasks('missing', null, { updatedAt: NOW, createEvent: eventFactory }),
+    (error) => error.name === 'ValidationError' && error.message === '分类不存在',
+  );
+  await assert.rejects(
+    () => repo.deleteCategoryAndMoveTasks('c1', 'missing', { updatedAt: NOW, createEvent: eventFactory }),
+    (error) => error.name === 'ValidationError' && error.message === '分类不存在',
+  );
+  await assert.rejects(
+    () => repo.deleteCategoryAndMoveTasks('c1', null, { updatedAt: NOW }),
+    (error) => error.name === 'ValidationError' && error.message === '分类迁移需要事件创建函数',
+  );
+  // 事件工厂的校验在事务开启前完成。
+  assert.equal(connection.inTransaction, 0);
+  assert.ok(await repo.getCategory('c1'));
+  assert.equal((await repo.get('t1')).categoryId, 'c1');
+  assert.equal((await repo.get('t1')).revision, 0);
+}));
+
+test('SQLite deleteCategoryAndMoveTasks 事件归属校验失败时整体回滚', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  await seed(repo, [
+    [makeTask('t1', { categoryId: 'c1' })],
+    [makeTask('t2', { categoryId: 'c1' })],
+  ]);
+
+  await assert.rejects(
+    () => repo.deleteCategoryAndMoveTasks('c1', null, {
+      updatedAt: NOW,
+      createEvent: (item) => ({
+        id: `m-${item.id}`,
+        taskId: item.id === 't2' ? 'other' : item.id,
+        type: 'EDIT',
+        occurredAt: NOW,
+        detail: null,
+      }),
+    }),
+    (error) => error.name === 'ValidationError' && error.message === 'event.taskId 必须与任务一致',
+  );
+
+  assert.ok(await repo.getCategory('c1'));
+  assert.equal((await repo.get('t1')).categoryId, 'c1');
+  assert.equal((await repo.get('t1')).revision, 0);
+  assert.equal((await repo.get('t2')).categoryId, 'c1');
+  assert.equal((await repo.get('t2')).revision, 0);
+  assert.equal(
+    connection.db.prepare("SELECT COUNT(*) AS count FROM events WHERE id IN ('m-t1', 'm-t2')").get().count,
+    0,
+  );
+  assert.equal(connection.inTransaction, 0);
+}));
+
+test('SQLite exportAll 返回按各表 id 排序的完整快照', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c2', name: '销售' });
+  await repo.createCategory({ id: 'c1', name: '行政' });
+  await seed(repo, [[makeTask('b')], [makeTask('a')]]);
+  await repo.update({ ...makeTask('a'), title: '改名' }, 0, EVENT('e-a-edit', 'a', 'EDIT'));
+  connection.db.prepare('INSERT INTO tags (id, name, data) VALUES (?, ?, ?)')
+    .run('tag2', '客户', JSON.stringify({ id: 'tag2', name: '客户' }));
+  connection.db.prepare('INSERT INTO tags (id, name, data) VALUES (?, ?, ?)')
+    .run('tag1', '内部', JSON.stringify({ id: 'tag1', name: '内部' }));
+  connection.db.prepare('INSERT INTO recurring_templates (id, active, data) VALUES (?, ?, ?)')
+    .run('rt2', 1, JSON.stringify({ id: 'rt2', active: true }));
+  connection.db.prepare('INSERT INTO recurring_templates (id, active, data) VALUES (?, ?, ?)')
+    .run('rt1', 0, JSON.stringify({ id: 'rt1', active: false }));
+
+  const snapshot = await repo.exportAll();
+  assert.deepEqual(Object.keys(snapshot), ['tasks', 'categories', 'events', 'tags', 'recurringTemplates']);
+  assert.deepEqual(snapshot.tasks.map((task) => task.id), ['a', 'b']);
+  assert.equal(snapshot.tasks[0].title, '改名');
+  assert.deepEqual(snapshot.categories.map((category) => category.id), ['c1', 'c2']);
+  assert.deepEqual(snapshot.events.map((event) => event.id), ['e-a', 'e-a-edit', 'e-b']);
+  assert.deepEqual(snapshot.tags.map((tag) => tag.id), ['tag1', 'tag2']);
+  assert.deepEqual(snapshot.recurringTemplates.map((template) => template.id), ['rt1', 'rt2']);
+}));
+
+test('SQLite replaceAll 与 exportAll 往返一致并重建搜索索引', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  const task = makeTask('t1', { title: '客户报价', categoryId: 'c1' });
+  await seed(repo, [[task]]);
+  await repo.update({ ...task, title: '客户报价二版' }, 0, EVENT('e-edit', 't1', 'EDIT'));
+  connection.db.prepare('INSERT INTO tags (id, name, data) VALUES (?, ?, ?)')
+    .run('tag1', '客户', JSON.stringify({ id: 'tag1', name: '客户', createdAt: NOW, updatedAt: NOW }));
+  connection.db.prepare('INSERT INTO recurring_templates (id, active, data) VALUES (?, ?, ?)')
+    .run('rt1', 1, JSON.stringify({ id: 'rt1', active: true, title: '每日复盘' }));
+
+  const snapshot = await repo.exportAll();
+  await repo.replaceAll(snapshot);
+  assert.deepEqual(await repo.exportAll(), snapshot);
+  assert.deepEqual((await repo.search('报价')).map((item) => item.id), ['t1']);
+  assert.equal((await repo.get('t1')).categoryId, 'c1');
+  assert.equal((await repo.getCategory('c1')).name, '销售');
+
+  // 整库替换会清除快照之外的数据。
+  await repo.replaceAll({
+    tasks: [makeTask('new')],
+    categories: [],
+    events: [EVENT('e-new', 'new')],
+    tags: [],
+    recurringTemplates: [],
+  });
+  assert.equal(await repo.get('t1'), undefined);
+  assert.equal(await repo.getCategory('c1'), undefined);
+  assert.equal((await repo.get('new')).id, 'new');
+  assert.equal(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 't1'").get().count, 0);
+  assert.ok(connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 'new'").get().count > 0);
+}));
+
+test('SQLite replaceAll 拒绝无效快照并保持原数据不变', () => withRepository(async ({ repo }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  await seed(repo, [[makeTask('keep', { title: '保留', categoryId: 'c1' })]]);
+  const before = await repo.exportAll();
+
+  for (const invalid of [null, [], 'snapshot']) {
+    await assert.rejects(
+      () => repo.replaceAll(invalid),
+      (error) => error.name === 'ValidationError' && error.message === 'snapshot 必须是对象',
+    );
+  }
+  await assert.rejects(
+    () => repo.replaceAll({ tasks: [{ ...makeTask('bad'), title: '' }] }),
+    (error) => error.name === 'ValidationError',
+  );
+  await assert.rejects(
+    () => repo.replaceAll({ categories: [{ id: '', name: '空' }] }),
+    (error) => error.name === 'ValidationError',
+  );
+  await assert.rejects(
+    () => repo.replaceAll({ tasks: [], events: [EVENT('e-orphan', 'missing')] }),
+    (error) => error.name === 'ValidationError' && error.message === 'event.taskId 必须引用快照中的任务',
+  );
+  await assert.rejects(
+    () => repo.replaceAll({ events: [{ id: 'e-bad', taskId: 'missing', type: 'CREATE', occurredAt: NOW, detail: null }] }),
+    (error) => error.name === 'ValidationError' && error.message === 'event.taskId 必须引用快照中的任务',
+  );
+
+  assert.deepEqual(await repo.exportAll(), before);
+}));
+
+test('SQLite replaceAll 唯一约束失败时回滚并保留原数据', () => withRepository(async ({ repo, connection }) => {
+  await repo.createCategory({ id: 'c1', name: '销售' });
+  await seed(repo, [[makeTask('keep', { title: '保留', categoryId: 'c1' })]]);
+  const before = await repo.exportAll();
+
+  const duplicateOccurrence = [
+    makeTask('d1', { occurrenceKey: 'same-key' }),
+    makeTask('d2', { occurrenceKey: 'same-key' }),
+  ];
+  await assert.rejects(
+    () => repo.replaceAll({ tasks: duplicateOccurrence, events: [] }),
+    (error) => error.name === 'ConstraintError',
+  );
+  await assert.rejects(
+    () => repo.replaceAll({ tasks: [makeTask('dup'), makeTask('dup')], events: [] }),
+    (error) => error.name === 'ConstraintError',
+  );
+
+  assert.equal(connection.inTransaction, 0);
+  assert.deepEqual(await repo.exportAll(), before);
+}));
+
 test('SQLite findByOccurrenceKey 对空值与不存在的键返回 undefined', () => withRepository(async ({ repo }) => {
   assert.equal(await repo.findByOccurrenceKey(null), undefined);
   assert.equal(await repo.findByOccurrenceKey(undefined), undefined);
