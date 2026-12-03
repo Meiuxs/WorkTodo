@@ -1,6 +1,7 @@
 import { createTaskEvent } from '../../src/domain/task-event.js';
 import { ValidationError } from '../../src/domain/errors.js';
 import { validateRecurringTemplate } from '../../src/domain/recurring-template.js';
+import { validateResource } from '../../src/domain/resource.js';
 import { validateTask } from '../../src/domain/task.js';
 import { ConflictError } from '../../src/data/task-repository.js';
 import { materializeTaskRelationships } from '../../src/data/database.js';
@@ -500,6 +501,17 @@ export class InMemoryTagRepository {
             revision: current.revision + 1,
           });
           await this.#taskRepository.update(task, current.revision, prepareEvent(task.id, options.createEvent(task)));
+          if (this.#nextDeleteAndDetachFailure !== null) {
+            const { error, afterFirstWrite } = this.#nextDeleteAndDetachFailure;
+            this.#nextDeleteAndDetachFailure = null;
+            const partial = await this.#taskRepository.exportAll();
+            afterFirstWrite?.(clone({
+              tags: [...this.#tags.values()],
+              tasks: partial.tasks ?? [],
+              events: partial.events ?? [],
+            }));
+            throw error;
+          }
         }
         this.#tags.delete(id);
         return;
@@ -568,6 +580,11 @@ export class InMemoryTagRepository {
 export class InMemoryResourceRepository {
   #resources = new Map();
   #relations = new Map();
+  #taskRepository;
+
+  constructor({ taskRepository = latestTaskRepository } = {}) {
+    this.#taskRepository = taskRepository;
+  }
 
   #relationKey(taskId, resourceId) { return `${taskId}:${resourceId}`; }
 
@@ -578,14 +595,21 @@ export class InMemoryResourceRepository {
     return copy;
   }
 
+  #prepare(resource) {
+    const copy = clone(resource);
+    validateResource(copy);
+    return copy;
+  }
+
   async create(resource) {
-    if (this.#resources.has(resource.id)) {
-      const error = new Error(`资料 ${resource.id} 已存在`);
+    const resourceToSave = this.#prepare(resource);
+    if (this.#resources.has(resourceToSave.id)) {
+      const error = new Error(`资料 ${resourceToSave.id} 已存在`);
       error.name = 'ConstraintError';
       throw error;
     }
-    this.#resources.set(resource.id, clone(resource));
-    return clone(resource);
+    this.#resources.set(resourceToSave.id, resourceToSave);
+    return clone(resourceToSave);
   }
 
   async get(id, { includeBlob = false } = {}) {
@@ -596,11 +620,12 @@ export class InMemoryResourceRepository {
   }
 
   async update(resource, expectedRevision = resource.revision - 1) {
-    const current = this.#resources.get(resource.id);
-    if (current === undefined) throw new ValidationError(`资料 ${resource.id} 不存在`);
-    if (current.revision !== expectedRevision) throw new ConflictError(resource.id);
-    this.#resources.set(resource.id, clone(resource));
-    return clone(resource);
+    const resourceToSave = this.#prepare(resource);
+    const current = this.#resources.get(resourceToSave.id);
+    if (current === undefined) throw new ValidationError(`资料 ${resourceToSave.id} 不存在`);
+    if (current.revision !== expectedRevision) throw new ConflictError(resourceToSave.id);
+    this.#resources.set(resourceToSave.id, resourceToSave);
+    return clone(resourceToSave);
   }
 
   async list({ type = null, text = null, unattachedOnly = false } = {}) {
@@ -617,6 +642,11 @@ export class InMemoryResourceRepository {
   }
 
   async attachTask(taskId, resourceId) {
+    if (typeof taskId !== 'string' || taskId.length === 0) throw new ValidationError('taskId 不能为空');
+    if (this.#taskRepository !== null) {
+      const task = await this.#taskRepository.get(taskId);
+      if (task === undefined) throw new ValidationError(`任务 ${taskId} 不存在`);
+    }
     if (!this.#resources.has(resourceId)) throw new ValidationError(`资料 ${resourceId} 不存在`);
     const key = this.#relationKey(taskId, resourceId);
     if (!this.#relations.has(key)) {
@@ -665,10 +695,24 @@ export class InMemoryResourceRepository {
   }
 
   async replaceAll(snapshot) {
-    this.#resources = new Map((snapshot.resources ?? []).map((resource) => [resource.id, clone(resource)]));
-    this.#relations = new Map((snapshot.taskResources ?? []).map((relation) => [
+    const resources = (snapshot.resources ?? []).map((resource) => this.#prepare(resource));
+    const taskResources = clone(snapshot.taskResources ?? []);
+    const resourceIds = new Set(resources.map((resource) => resource.id));
+    const relationKeys = new Set();
+    for (const relation of taskResources) {
+      if (relation === null || typeof relation !== 'object'
+        || typeof relation.taskId !== 'string' || typeof relation.resourceId !== 'string'
+        || !resourceIds.has(relation.resourceId)) {
+        throw new ValidationError('taskResources 必须引用备份中的资料');
+      }
+      const key = this.#relationKey(relation.taskId, relation.resourceId);
+      if (relationKeys.has(key)) throw new ValidationError('taskResources 不能重复');
+      relationKeys.add(key);
+    }
+    this.#resources = new Map(resources.map((resource) => [resource.id, resource]));
+    this.#relations = new Map(taskResources.map((relation) => [
       this.#relationKey(relation.taskId, relation.resourceId),
-      clone(relation),
+      relation,
     ]));
   }
 }
