@@ -93,6 +93,48 @@ test('SQLite 更新递增 revision，冲突不改变已保存的行', () => with
   );
 }));
 
+test('SQLite 创建与更新校验事件归属和字段，失败时不写入任何行', () => withRepository(async ({ repo, connection }) => {
+  const task = makeTask('t1');
+
+  // event.taskId 与任务不一致：事务开始前就拒绝，任务、事件、搜索索引都不写入。
+  await assert.rejects(
+    () => repo.create(task, EVENT('bad-event', 'other')),
+    (error) => error.name === 'ValidationError' && error.message === 'event.taskId 必须与任务一致',
+  );
+  assert.equal(connection.inTransaction, 0);
+  for (const table of ['tasks', 'events', 'search_grams']) {
+    assert.equal(connection.db.prepare(`SELECT COUNT(*) AS count FROM ${table}`).get().count, 0);
+  }
+
+  // 事件字段不完整（缺少 occurredAt）同样在事务前抛 ValidationError。
+  await assert.rejects(
+    () => repo.create(task, { id: 'e-no-time', taskId: 't1', type: 'CREATE', detail: null }),
+    (error) => error.name === 'ValidationError' && /occurredAt/.test(error.message),
+  );
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM tasks').get().count, 0);
+
+  await seed(repo, [[task]]);
+  const eventsBefore = connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count;
+
+  await assert.rejects(
+    () => repo.update({ ...task, title: '改名' }, 0, EVENT('bad-update', 'other', 'EDIT')),
+    (error) => error.name === 'ValidationError' && error.message === 'event.taskId 必须与任务一致',
+  );
+  await assert.rejects(
+    () => repo.update({ ...task, title: '改名' }, 0, { id: 'e-no-time-update', taskId: 't1', type: 'EDIT' }),
+    (error) => error.name === 'ValidationError' && /occurredAt/.test(error.message),
+  );
+  const persisted = await repo.get('t1');
+  assert.equal(persisted.title, 't1');
+  assert.equal(persisted.revision, 0);
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count, eventsBefore);
+
+  // 合法事件仍然正常落库。
+  await repo.update({ ...task, title: '新的标题' }, 0, EVENT('e-valid-update', 't1', 'EDIT'));
+  const event = connection.db.prepare("SELECT data FROM events WHERE id = 'e-valid-update'").get();
+  assert.equal(JSON.parse(event.data).taskId, 't1');
+}));
+
 test('SQLite list 按 id 排序并支持条件过滤', () => withRepository(async ({ repo }) => {
   await seed(repo, [
     [makeTask('z')],

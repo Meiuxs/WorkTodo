@@ -1,4 +1,5 @@
 import { ConflictError, ValidationError } from '../../../src/domain/errors.js';
+import { createTaskEvent } from '../../../src/domain/task-event.js';
 import { validateTask } from '../../../src/domain/task.js';
 import { createSearchIndexRecord, normalizeSearchQuery, normalizeSearchText, querySearchGrams } from '../../../src/data/search-index.js';
 import { withTransaction } from './connection.js';
@@ -8,6 +9,16 @@ function clone(value) { return structuredClone(value); }
 
 function assertRevision(value) {
   if (!Number.isInteger(value) || value < 0) throw new ValidationError('expectedRevision 必须是非负整数');
+}
+
+// 与 IndexedDB 适配器的 prepareEvent 保持一致：先校验事件字段，再校验归属，
+// 这样 SQLite 与浏览器端对同一输入给出相同的 ValidationError。
+function prepareEvent(taskId, event) {
+  const copy = createTaskEvent(event);
+  if (copy.taskId !== taskId) {
+    throw new ValidationError('event.taskId 必须与任务一致');
+  }
+  return copy;
 }
 
 function matchesCriteria(task, criteria = {}) {
@@ -24,6 +35,7 @@ export class SqliteTaskRepository {
 
   async create(task, event) {
     validateTask(task);
+    const eventToSave = prepareEvent(task.id, event);
     return withTransaction(this.#connection, async () => {
       const row = taskToRow(task);
       try {
@@ -36,7 +48,7 @@ export class SqliteTaskRepository {
       } catch (error) {
         throw asConstraintError(error, `任务 ${task.id} 已存在`);
       }
-      const eventRow = eventToRow(event);
+      const eventRow = eventToRow(eventToSave);
       this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
         .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
       this.#replaceSearch(task);
@@ -71,6 +83,7 @@ export class SqliteTaskRepository {
   async update(task, expectedRevision, event) {
     assertRevision(expectedRevision);
     validateTask(task);
+    const eventToSave = prepareEvent(task.id, event);
     return withTransaction(this.#connection, async () => {
       const current = this.#one('SELECT data FROM tasks WHERE id = ?', [task.id]);
       if (current === undefined || JSON.parse(current.data).revision !== expectedRevision) {
@@ -85,7 +98,7 @@ export class SqliteTaskRepository {
         row.data, row.tagIds, row.scheduledDate, row.lifecycle, row.completedAt, row.createdAt,
         row.categoryId, row.trashedAt, row.parentId, row.seriesId, row.occurrenceKey, row.id,
       );
-      const eventRow = eventToRow(event);
+      const eventRow = eventToRow(eventToSave);
       this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
         .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
       this.#replaceSearch(next);
