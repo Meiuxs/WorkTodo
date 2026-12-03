@@ -17,6 +17,12 @@ function isAllPlannedComplete({ overdue, planned, summary }) {
     && summary.completionRate === 1;
 }
 
+/* 空折叠区不该显示“已完成 0 项”这种记账式文案；数据仍保留容器，
+   动作后的局部更新才能把行搬进来，不会退回整页渲染。 */
+function completedFoldLabel(count) {
+  return count === 0 ? '今天还没有完成记录' : `已完成 ${count} 项`;
+}
+
 export function createTodayView({ root, query, statistics, tagService, today, onAction, onEdit, onError, getResourceCounts }) {
   // 顶部快速记录已经是今日页唯一的主入口，空状态只补充方向，不再重复放按钮。
   function plannedEmpty() {
@@ -38,7 +44,7 @@ export function createTodayView({ root, query, statistics, tagService, today, on
 
   function nextActionMarkup({ nextTask, overdue, summary, planned }) {
     if (nextTask !== null) {
-      return `<span class="eyebrow">下一步</span><button type="button" class="today-summary__task" aria-label="下一步任务" data-next-task="${escapeHtml(nextTask.id)}">${escapeHtml(nextTask.title)}</button><span>${overdue.length > 0 ? '先处理逾期事项' : '今天可以推进'}</span>`;
+      return `<span class="eyebrow">下一步</span><button type="button" class="today-summary__task" aria-label="下一步任务：${escapeHtml(nextTask.title)}" data-next-task="${escapeHtml(nextTask.id)}">${escapeHtml(nextTask.title)}</button><span>${overdue.length > 0 ? '先处理逾期事项' : '今天可以推进'}</span>`;
     }
     if (isAllPlannedComplete({ overdue, planned, summary })) {
       return '<span class="eyebrow">今日完成</span><strong>全部搞定</strong><span>好好休息一下吧</span>';
@@ -139,7 +145,7 @@ export function createTodayView({ root, query, statistics, tagService, today, on
         <div id="today-list"></div>
       </section>
       <details class="completed-fold">
-        <summary id="completed-today-count">已完成 ${completed.length} 项</summary>
+        <summary id="completed-today-count">${completedFoldLabel(completed.length)}</summary>
         <div id="completed-today-list"></div>
       </details>`;
 
@@ -159,7 +165,8 @@ export function createTodayView({ root, query, statistics, tagService, today, on
       }
       renderTaskList(root.querySelector('#completed-today-list'), completed, {
         ...listOptions,
-        emptyMessage: '今天还没有完成记录。',
+        // 标题已经说明空状态，展开后不再重复一句同样的文案。
+        emptyMessage: '',
       });
       bindNextTaskAction();
     },
@@ -190,7 +197,7 @@ export function createTodayView({ root, query, statistics, tagService, today, on
       if (overdue.length > 0) containers.unshift({ container: root.querySelector('#overdue-list'), tasks: overdue });
       const patched = patchTaskContainers(root, containers, {
         renderRow: (task) => renderTaskRow(task, rowOptions),
-        collectCounts: () => ({ '#completed-today-count': `已完成 ${completed.length} 项` }),
+        collectCounts: () => ({ '#completed-today-count': completedFoldLabel(completed.length) }),
       });
       if (patched === false) await this.render(signal);
     },

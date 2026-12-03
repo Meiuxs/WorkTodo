@@ -1,4 +1,4 @@
-import { test, expect, openPopup, openDashboard } from './fixtures.js';
+import { test, expect, openPopup, openDashboard, openEditorGroup } from './fixtures.js';
 
 test('Popup 默认把新任务安排到今天，Dashboard 今日列表刷新后仍可见', async ({ extension }) => {
   const popup = await openPopup(extension);
@@ -29,6 +29,38 @@ test('Popup 快速新增可直接撤销创建', async ({ extension }) => {
   await expect(dashboard.locator('#today-list').getByRole('button', { name: '误记任务' })).toHaveCount(0);
   await dashboard.getByRole('button', { name: '回收站', exact: true }).click();
   await expect(dashboard.getByRole('button', { name: '误记任务' })).toHaveCount(0);
+});
+
+test('Popup 完成带子任务的父任务时先确认级联范围', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await dashboard.getByLabel('记录一个新事项').fill('Popup 级联父任务');
+  await dashboard.locator('#quick-add-date').selectOption('today');
+  await dashboard.getByRole('button', { name: '记录', exact: true }).click();
+  await dashboard.getByRole('button', { name: 'Popup 级联父任务', exact: true }).click();
+  const editor = dashboard.locator('#task-editor');
+  await openEditorGroup(dashboard, 'subtasks');
+  await editor.getByLabel('添加子任务').fill('Popup 级联子任务');
+  await editor.getByRole('button', { name: '添加子任务', exact: true }).click();
+  await dashboard.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+
+  const popup = await openPopup(extension);
+  const row = popup.locator('.task-row').filter({ hasText: 'Popup 级联父任务' });
+  const check = row.getByRole('checkbox', { name: '完成任务' });
+  const confirm = popup.locator('#complete-confirm');
+
+  await check.click();
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText('还有 1 个子任务未完成');
+  await expect(confirm.locator('[data-confirm-cancel]')).toBeFocused();
+  await confirm.locator('[data-confirm-cancel]').click();
+  await expect(confirm).toBeHidden();
+  await expect(check).toBeVisible();
+  await expect(check).toBeFocused();
+
+  await check.click();
+  await confirm.locator('[data-confirm-submit]').click();
+  await expect(popup.getByText('已完成父任务和 1 个子任务')).toBeVisible();
 });
 
 test('Popup 成功反馈不遮挡底部日期选择', async ({ extension }) => {

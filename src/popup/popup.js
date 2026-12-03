@@ -79,6 +79,33 @@ function showCompleteToast(undoLabel, onUndo) {
   showPopupSuccess.timeoutId = window.setTimeout(() => { toast.hidden = true; }, 5000);
 }
 
+/* 与工作台同一口径：有未完成子任务时先说明级联范围，默认焦点落在安全动作上。
+   Esc 等同取消；确认后才让调用方执行 force 完成。 */
+function confirmCascade(count) {
+  const dialog = document.querySelector('#complete-confirm');
+  const cancel = dialog.querySelector('[data-confirm-cancel]');
+  const submit = dialog.querySelector('[data-confirm-submit]');
+  dialog.querySelector('[data-confirm-title]').textContent = `还有 ${count} 个子任务未完成。完成父任务会同时完成这些子任务。`;
+  return new Promise((resolve) => {
+    const onCancelKey = (event) => {
+      event.preventDefault();
+      finish(false);
+    };
+    const finish = (confirmed) => {
+      cancel.onclick = null;
+      submit.onclick = null;
+      dialog.removeEventListener('cancel', onCancelKey);
+      if (dialog.open) dialog.close();
+      resolve(confirmed);
+    };
+    cancel.onclick = () => finish(false);
+    submit.onclick = () => finish(true);
+    dialog.addEventListener('cancel', onCancelKey);
+    dialog.showModal();
+    cancel.focus();
+  });
+}
+
 function taskMarkup(task, today) {
   const overdue = task.scheduledDate !== null && task.scheduledDate < today;
   const detail = overdue ? '逾期' : (task.startTime ?? '无时间');
@@ -175,8 +202,13 @@ document.querySelector('#open-dashboard').addEventListener('click', openDashboar
 async function handleComplete(button) {
   const taskId = button.dataset.taskId;
   const revision = Number(button.dataset.revision);
-  button.disabled = true;
   try {
+    const activeChildren = await controller.activeSubtaskCount(taskId);
+    if (activeChildren > 0 && !(await confirmCascade(activeChildren))) {
+      button.focus();
+      return;
+    }
+    button.disabled = true;
     const { task: completed, completedChildren, nextTask, nextTaskCreated } = await controller.completeTask(taskId, revision);
     await refresh();
     // 级联结果写进反馈：与工作台同一口径，用户才能预判撤销覆盖的范围。

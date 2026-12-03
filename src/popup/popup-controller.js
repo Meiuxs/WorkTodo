@@ -53,7 +53,7 @@ export class PopupController {
     return result;
   }
 
-  /* Popup 里的“轻推进”：不弹确认，但级联语义与工作台完全一致 —
+  /* Popup 里的"轻推进"：只有在界面确认后才会走到这里，级联语义与工作台完全一致 —
      完成带子任务的父任务时连带完成活动子任务，子任务不得变成孤儿待办。
      重复任务也必须经由 RecurringService，完成后继续生成下一实例。 */
   async completeTask(id, revision) {
@@ -82,5 +82,10 @@ export class PopupController {
     for (const item of items) {
       await this.restoreTask(item.id, item.revision);
     }
+  }
+
+  /* 完成前让用户知道会连带处理几个子任务，口径与工作台的 activeCount 一致。 */
+  async activeSubtaskCount(id) {
+    return this.#subtaskService === null ? 0 : this.#subtaskService.activeCount(id);
   }
 }

@@ -169,3 +169,21 @@ h1 {
 }
 /* 反馈条是深色底，悬停不能套用基础层的浅色 hover 底色，否则文字瞬间读不出来。 */
 .toast__action:hover { background: transparent; text-decoration: underline; }
+
+/* 级联确认只在父任务仍有活动子任务时出现：宽度收在弹窗内，不铺满、不滚动。
+   规范禁止原生 window.confirm，这里与工作台一样用可键盘操作的 dialog。 */
+.popup-confirm {
+  width: calc(100% - var(--sp-8));
+  max-width: 340px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-raised);
+  color: var(--ink);
+  padding: var(--sp-5);
+  box-shadow: var(--shadow-float);
+}
+.popup-confirm::backdrop { background: var(--overlay); }
+.popup-confirm p { margin: 0; font-size: var(--fs-body); }
+.popup-confirm__actions { display: flex; justify-content: flex-end; gap: var(--sp-3); margin-top: var(--sp-5); }
+.popup-confirm__submit { border-color: var(--teal); background: var(--teal); color: var(--surface-raised); }
+.popup-confirm__submit:hover { background: var(--focus); }

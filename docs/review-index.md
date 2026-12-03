@@ -1,6 +1,6 @@
 # WorkTodo UX 评审入口
 
-当前评审基线：`manifest.json` 版本 `1.9.0`，更新日期 `2026-09-23`。
+当前评审基线：`manifest.json` 版本 `1.10.0`，更新日期 `2026-12-03`。
 
 统一设计规范：[docs/superpowers/designs/2026-09-17-worktodo-ui-design.md](superpowers/designs/2026-09-17-worktodo-ui-design.md)。
 
@@ -12,9 +12,7 @@
 
 评审重点不是功能数量，而是信息层级、动作优先级、视觉噪点、桌面 Chromium 可用性，以及 390px 窄视口下的降级体验。
 
-完整前端评审入口：[docs/review/index.html](review/index.html)
-
-该页面是无依赖的静态预览，集中呈现今日工作台、快速记录、任务详情、计划、工作记录和 Popup，并支持桌面/390px 两种视图切换。390px 是防止内容溢出的回退验收视口，不代表产品转为移动端设计。
+按下面的顺序直接打开运行时页面评审；390px 是防止内容溢出的回退验收视口，不代表产品转为移动端设计。
 
 ## 推荐评审顺序
 
@@ -104,7 +102,7 @@
 - [tests/e2e/ux-refactor.spec.js](../tests/e2e/ux-refactor.spec.js)：新增 UX 回归测试。
 - [tests/e2e/responsive.spec.js](../tests/e2e/responsive.spec.js)：窄屏与高缩放回归测试。
 - [src/styles/tokens.css](../src/styles/tokens.css)：运行时设计令牌与深色主题。
-- [manifest.json](../manifest.json)：当前扩展版本 `1.9.0`。
+- [manifest.json](../manifest.json)：当前扩展版本 `1.10.0`。
 
 ## 验证结果
 

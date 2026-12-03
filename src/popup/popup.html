@@ -44,6 +44,13 @@
       </section>
       <div class="toast" id="toast" role="status" hidden></div>
     </main>
+    <dialog class="popup-confirm" id="complete-confirm" aria-labelledby="complete-confirm-title">
+      <p id="complete-confirm-title" data-confirm-title></p>
+      <div class="popup-confirm__actions">
+        <button type="button" data-confirm-cancel>取消</button>
+        <button type="button" class="popup-confirm__submit" data-confirm-submit>完成全部</button>
+      </div>
+    </dialog>
     <script type="module" src="./popup.js"></script>
   </body>
 </html>

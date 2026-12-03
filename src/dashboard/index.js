@@ -84,6 +84,8 @@ const dayDialog = document.querySelector('#month-day-dialog');
 let controller;
 let toastTimer;
 let toastExitTimer;
+// “补充详情”把快速输入框的标题带进编辑器：取消时要保留草稿，保存成功后才清除。
+let editorFromQuickAdd = false;
 const undoController = new UndoController();
 // 移出可见列表且无确认框的动作（移入回收站、取消）仍保留撤销入口，
 // 但不让 Toast 长时间遮挡底部内容；文案会明确告诉用户剩余窗口。
@@ -272,10 +274,9 @@ async function onAction(action, taskId, revision, value) {
   } else if (action === 'set-starred') {
     // 开关类动作必须报出新状态，否则用户只能重开菜单确认；与 P 键同等处理。
     showToast(result.task.starred ? '已加星标' : '已取消星标');
-  } else if (action === 'postpone') {
-    // 日期在界面上只写中文格式，ISO 只留在数据层与导出文件里。
-    showToast(value ? `已延期到 ${formatLocalDay(value)}` : '任务已更新');
-  } else if (action === 'reschedule') {
+  } else if (action === 'postpone' || action === 'reschedule') {
+    // 延期和提前都从行内“安排到某天”动作触发，反馈沿用按钮口径；
+    // ISO 只留在数据层与导出文件里，延期事件由工作记录统计呈现。
     showToast(value ? `已安排到 ${formatLocalDay(value)}` : '已移除计划日期');
   } else if (action === 'copy') {
     showToast('已复制为新任务');
@@ -292,6 +293,7 @@ async function onAction(action, taskId, revision, value) {
 }
 
 async function onEdit(taskId) {
+  editorFromQuickAdd = false;
   const task = await taskService.getTask(taskId);
   await taskEditor.openTask(task, document.activeElement);
 }
@@ -374,6 +376,11 @@ const taskEditor = createTaskEditor({
   resourceService,
   openResourcePicker: (taskId, source) => resourcePicker.openForTask(taskId, source),
   onClose: () => controller.refresh(),
+  onSaved: () => {
+    if (!editorFromQuickAdd) return;
+    editorFromQuickAdd = false;
+    document.querySelector('#quick-add-title').value = '';
+  },
   onError,
   confirmDiscard: () => confirmAction({
     title: '放弃未保存的修改？',
@@ -481,6 +488,7 @@ document.querySelector('#quick-add-custom').addEventListener('input', (event) =>
 
 document.querySelector('#quick-add-more').addEventListener('click', () => {
   void (async () => {
+    editorFromQuickAdd = true;
     const select = document.querySelector('#quick-add-date');
     const custom = document.querySelector('#quick-add-custom');
     const now = new Date();
@@ -558,7 +566,17 @@ document.addEventListener('keydown', createShortcutHandler({
     if (document.querySelector('#quick-add')?.hidden) return;
     document.querySelector('#quick-add-title')?.focus();
   },
-  focusSearch: () => document.querySelector('input[type="search"]')?.focus(),
+  focusSearch: () => {
+    const search = document.querySelector('input[type="search"]');
+    if (search !== null) {
+      search.focus();
+      return;
+    }
+    // 搜索框只存在于全部任务页：先导航过去，渲染完成后再把焦点交给它。
+    void navigate('all').then(() => {
+      document.querySelector('input[type="search"]')?.focus();
+    }).catch(onError);
+  },
 }));
 
 chrome.runtime.onMessage.addListener((message) => {

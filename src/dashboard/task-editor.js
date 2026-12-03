@@ -46,6 +46,7 @@ export function createTaskEditor({
   resourceService,
   openResourcePicker,
   onClose = () => {},
+  onSaved = null,
   onError = () => {},
   confirmDiscard = null,
 }) {
@@ -469,6 +470,8 @@ export function createTaskEditor({
           : await onCreateRecurring({ ...readChanges(), ...readRecurringForm(form) }))
         : await onUpdate(currentTask.id, readChanges(), currentTask.revision);
       dirty = false;
+      // 只有新建会走到这里：来源若是快速输入框，它的草稿已经转成任务，不能再留着误导重复创建。
+      if (onSaved !== null) await onSaved(result);
       await close();
       return result;
     } catch (error) {

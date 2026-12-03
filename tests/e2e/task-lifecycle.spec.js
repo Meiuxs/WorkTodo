@@ -1,5 +1,12 @@
 import { test, expect, openDashboard } from './fixtures.js';
 
+test('今日页空完成区使用自然文案，展开后不重复空提示', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await expect(dashboard.locator('#completed-today-count')).toHaveText('今天还没有完成记录');
+  await dashboard.locator('#completed-today-count').click();
+  await expect(dashboard.locator('#completed-today-list')).toBeEmpty();
+});
+
 test('空标题点“记录”不弹浏览器原生气泡，改为行内提示不创建任务', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   // 表单带 novalidate，阻断浏览器原生的“请填写此字段。”气泡，提交交给 JS 处理。

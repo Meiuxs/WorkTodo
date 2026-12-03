@@ -15,6 +15,14 @@ test('页面快捷键可以导航并聚焦快速新增', async ({ extension }) =
   await expect(page.getByLabel('搜索')).toBeFocused();
 });
 
+test('F 快捷键可以从任意页面打开全部任务并聚焦搜索', async ({ extension }) => {
+  const page = await openDashboard(extension);
+  await page.locator('#page-title').click();
+  await page.keyboard.press('f');
+  await expect(page.locator('#page-title')).toHaveText('全部任务');
+  await expect(page.getByLabel('搜索')).toBeFocused();
+});
+
 test('任务编辑器可以创建重复任务模板和首个实例', async ({ extension }) => {
   const page = await openDashboard(extension);
   await page.getByRole('button', { name: '补充详情', exact: true }).click();

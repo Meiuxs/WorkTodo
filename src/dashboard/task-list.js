@@ -28,6 +28,12 @@ function offsetDate(date, days) {
   return toLocalDate(new Date(date.getFullYear(), date.getMonth(), date.getDate() + days));
 }
 
+/* 晚于当前计划日期的改期就是延期：写成 POSTPONE 事件后，工作记录的"延期次数"才有来源。
+   ISO 日期可直接按字符串比较；收集箱任务没有当前计划日期，仍走改期。 */
+function scheduleAction(task, date) {
+  return task.scheduledDate !== null && date > task.scheduledDate ? 'postpone' : 'reschedule';
+}
+
 function localDateTime(value) {
   if (value === null) return '';
   return new Intl.DateTimeFormat('zh-CN', {
@@ -103,7 +109,7 @@ function taskActions(task, today) {
   if (ACTIVE_LIFECYCLES.has(task.lifecycle)) {
     const quick = getScheduleOptions(today).filter((option) => ['今天', '明天', '下周'].includes(option.label));
     groups.push(`<div class="task__menu-group task__date-group" data-menu-section="date" role="group" aria-label="安排 ${escapeHtml(task.title)}">
-      ${quick.map((option) => `<button type="button" data-action="reschedule" data-date="${option.value}">${option.label} · ${formatLocalDay(option.value)}</button>`).join('')}
+      ${quick.map((option) => `<button type="button" data-action="${scheduleAction(task, option.value)}" data-date="${option.value}">${option.label} · ${formatLocalDay(option.value)}</button>`).join('')}
     </div>`);
   }
   // 子任务、标签和更多字段都在同一个编辑抽屉里，菜单只保留一个与行为一致的入口。
@@ -130,7 +136,7 @@ function taskQuickActions(task, today, titleId) {
   const starLabel = task.starred ? '取消星标' : '加星标';
   return `<div class="task__quick-actions" aria-label="快捷操作：${escapeHtml(task.title)}">
     <button type="button" class="task__quick-action" data-action="set-starred" data-starred="${task.starred ? 'false' : 'true'}" aria-pressed="${task.starred}" aria-label="${starLabel}" aria-describedby="${titleId}" title="${starLabel}"><span aria-hidden="true">${task.starred ? '★' : '☆'}</span></button>
-    <button type="button" class="task__quick-action" data-action="reschedule" data-date="${dateOption.value}" aria-label="安排${dateOption.label}" aria-describedby="${titleId}" title="安排${dateOption.label}"><span aria-hidden="true">◷</span></button>
+    <button type="button" class="task__quick-action" data-action="${scheduleAction(task, dateOption.value)}" data-date="${dateOption.value}" aria-label="安排${dateOption.label}" aria-describedby="${titleId}" title="安排${dateOption.label}"><span aria-hidden="true">◷</span></button>
   </div>`;
 }
 
@@ -223,7 +229,7 @@ function taskMarkup(task, today, tags, resourceCounts, children = []) {
     </details>`;
   const titleId = `task-title-${escapeHtml(task.id)}`;
   const quickMarkup = taskQuickActions(task, today, titleId);
-  return `<article class="task task--${escapeHtml(task.lifecycle)}${overdue ? ' task--overdue' : ''}" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}" role="listitem">
+  return `<article class="task task--${escapeHtml(task.lifecycle)}${overdue ? ' task--overdue' : ''}" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}" role="listitem" aria-keyshortcuts="d p">
     <button class="${checkClass}" type="button" ${checkAttributes} data-action="${checkboxAction}">${checked ? '✓' : ''}</button>
     <div class="task__body">
       <div class="task__title-line">

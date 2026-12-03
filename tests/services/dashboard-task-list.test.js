@@ -83,6 +83,32 @@ test('优先级始终有文字表达', () => {
   assert.equal(taskPriorityLabel('none'), '无优先级');
 });
 
+test('日期快捷操作：往后安排写延期，提前或收集箱写改期', () => {
+  const html = renderTaskRow(task({
+    id: 'schedule-task',
+    title: '安排任务',
+    scheduledDate: '2026-09-17',
+  }), { today: '2026-09-17' });
+  assert.match(html, /data-action="postpone" data-date="2026-09-18"/);
+  assert.match(html, /data-action="reschedule" data-date="2026-09-17"/);
+  assert.doesNotMatch(html, /data-action="postpone" data-date="2026-09-17"/);
+
+  const overdueHtml = renderTaskRow(task({
+    id: 'overdue-task',
+    title: '逾期任务',
+    scheduledDate: '2026-09-16',
+  }), { today: '2026-09-17' });
+  assert.match(overdueHtml, /data-action="postpone" data-date="2026-09-17"/);
+
+  const inboxHtml = renderTaskRow(task({
+    id: 'inbox-task',
+    title: '收集箱任务',
+    scheduledDate: null,
+  }), { today: '2026-09-17' });
+  assert.doesNotMatch(inboxHtml, /data-action="postpone"/);
+  assert.match(inboxHtml, /data-action="reschedule" data-date="2026-09-17"/);
+});
+
 test('任务行渲染保留可访问状态、标签、资料和子任务信息并转义标题', () => {
   const html = renderTaskRow(task({
     id: 'parent-1',
@@ -105,6 +131,7 @@ test('任务行渲染保留可访问状态、标签、资料和子任务信息�
   });
 
   assert.match(html, /role="listitem"/);
+  assert.match(html, /aria-keyshortcuts="d p"/);
   assert.match(html, /task--overdue/);
   assert.match(html, /aria-checked="false"/);
   assert.match(html, /完成任务：&lt;客户&gt;跟进/);
