@@ -1,4 +1,4 @@
-import { ValidationError } from '../domain/errors.js';
+import { ConflictError, ValidationError } from '../domain/errors.js';
 import { createTask, transitionTask, validateTask } from '../domain/task.js';
 import { createTaskEvent } from '../domain/task-event.js';
 import { generateId as defaultGenerateId } from '../shared/ids.js';
@@ -43,6 +43,11 @@ export class TaskService {
 
   async #transition(id, expectedRevision, action, type, detail = null, adjust = (task) => task) {
     const current = await this.#task(id);
+    // 乐观并发优先于状态迁移：过期 revision 应稳定报告 ConflictError，
+    // 而不是因为重新读取后的状态已变化而先抛 TransitionError。
+    if (typeof expectedRevision === 'number' && expectedRevision !== current.revision) {
+      throw new ConflictError(id);
+    }
     const now = this.#now();
     const next = adjust(transitionTask(current, action, now), now);
     validateTask(next);

@@ -33,13 +33,18 @@ function concurrentTransactionError() {
   return error;
 }
 
-export async function openDatabase({ dataDir, migrate: runMigrations = true, isServer = false }) {
+export async function openDatabase({
+  dataDir, migrate: runMigrations = true, isServer = false,
+  busyTimeout = 3000, busyDelays,
+}) {
   mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
   const dbPath = path.join(dataDir, 'worktodo.db');
   const db = new DatabaseSync(dbPath);
   try {
-    db.exec('PRAGMA journal_mode = WAL');
-    db.exec('PRAGMA busy_timeout = 3000');
+    // busy_timeout 必须先于任何可能加锁的语句：并发打开时，切换 WAL 需要
+    // 独占锁，若此时才设置 busy_timeout 会直接抛出 database is locked。
+    db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
+    await withBusyRetry(() => db.exec('PRAGMA journal_mode = WAL'), busyDelays);
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec('PRAGMA foreign_keys = OFF');
   } catch (error) {

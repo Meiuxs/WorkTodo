@@ -167,6 +167,21 @@ test('完成、恢复、取消、回收与还原使用领域状态迁移并保�
   assert.equal(untrashed.event.type, 'UNTRASH');
 });
 
+test('过期 revision 优先报告 ConflictError，当前 revision 仍报 TransitionError', async () => {
+  const { service } = createService();
+  const completed = await service.complete('t1', 0);
+  assert.equal(completed.task.revision, 1);
+
+  await assert.rejects(
+    () => service.complete('t1', 0),
+    (error) => error.name === 'ConflictError' && /其他编辑更新/.test(error.message),
+  );
+  await assert.rejects(
+    () => service.complete('t1', 1),
+    (error) => error.name === 'TransitionError',
+  );
+});
+
 test('重新安排使用 RESCHEDULE 事件并保留首次计划日期', async () => {
   const { service } = createService();
   const result = await service.reschedule('t1', '2026-09-16', 0);

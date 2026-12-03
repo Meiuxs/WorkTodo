@@ -165,6 +165,52 @@ test('服务器运行中拒绝迁移，isServer 时放行', async () => {
   }
 });
 
+test('并发打开时等待写锁释放并最终进入 WAL', async () => {
+  const dataDir = await createDataDir();
+  const dbPath = path.join(dataDir, 'worktodo.db');
+  const holder = new DatabaseSync(dbPath);
+  try {
+    holder.exec('CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY)');
+    holder.exec('BEGIN IMMEDIATE');
+    holder.prepare('INSERT INTO probe (id) VALUES (?)').run(1);
+
+    const opening = openDatabase({ dataDir, busyTimeout: 2000 });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    holder.exec('ROLLBACK');
+
+    const connection = await opening;
+    try {
+      assert.equal(connection.db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
+    } finally {
+      connection.db.close();
+    }
+  } finally {
+    try { holder.exec('ROLLBACK'); } catch {}
+    holder.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('并发打开超过重试预算时抛出 BusyError 而非原始 database is locked', async () => {
+  const dataDir = await createDataDir();
+  const dbPath = path.join(dataDir, 'worktodo.db');
+  const holder = new DatabaseSync(dbPath);
+  try {
+    holder.exec('CREATE TABLE IF NOT EXISTS probe (id INTEGER PRIMARY KEY)');
+    holder.exec('BEGIN IMMEDIATE');
+    holder.prepare('INSERT INTO probe (id) VALUES (?)').run(1);
+
+    await assert.rejects(
+      () => openDatabase({ dataDir, busyTimeout: 50, busyDelays: [10, 10, 10] }),
+      (error) => error.name === 'BusyError' && /数据库正忙/.test(error.message),
+    );
+  } finally {
+    try { holder.exec('ROLLBACK'); } catch {}
+    holder.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('migrate:false 只打开连接不迁移', async () => {
   const dataDir = await createDataDir();
   const connection = await openDatabase({ dataDir, migrate: false });
