@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { mkdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
-import { fileURLToPath } from 'node:url';
 
 import { createServerApp } from './app.js';
+import { ensurePrivateDirectory } from './storage/data-dir.js';
 import { acquireServerLock } from './storage/sqlite/lock.js';
+import { isMainModule } from './runtime/is-main-module.js';
 
 const LOOPBACK_HOSTS = ['127.0.0.1', 'localhost', '::1'];
 const SIGNALS = ['SIGINT', 'SIGTERM'];
@@ -55,7 +55,7 @@ export async function startServer({ port = '4317', host = '127.0.0.1', dataDir, 
   if (!LOOPBACK_HOSTS.includes(host)) throw new Error('P1 只支持回环地址');
 
   const resolvedDataDir = dataDir ?? process.env.WORKTODO_DATA_DIR ?? defaultDataDir();
-  mkdirSync(resolvedDataDir, { recursive: true });
+  ensurePrivateDirectory(resolvedDataDir);
   const lock = acquireServerLock(resolvedDataDir);
   let app;
   try {
@@ -183,8 +183,7 @@ export async function serve({
   }
 }
 
-const isMain = fileURLToPath(import.meta.url) === path.resolve(process.argv[1] ?? '');
-if (isMain) {
+if (isMainModule(import.meta.url)) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === 'serve') {
     try {

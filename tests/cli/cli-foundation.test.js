@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, symlinkSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 import { parseArgv, UsageError } from '../../cli/args.js';
 import { createCliContext, defaultDataDir } from '../../cli/context.js';
@@ -244,6 +246,37 @@ test('exitCodeFor 按错误类型映射退出码', () => {
   }
   assert.equal(exitCodeFor(new Error('未知错误')), 5);
   assert.equal(exitCodeFor(undefined), 5);
+});
+
+test('通过符号链接调用 CLI 时仍执行主模块并输出版本', async (t) => {
+  const dir = await makeTmpDir(t);
+  const target = fileURLToPath(new URL('../../cli/main.js', import.meta.url));
+  const link = path.join(dir, 'worktodo-link.js');
+  let entry = link;
+  try {
+    // 模拟 npm/npx/全局安装的 .bin/worktodo 符号链接。
+    symlinkSync(target, link, 'file');
+  } catch (error) {
+    if (!['EPERM', 'EACCES', 'ENOSYS', 'UNKNOWN'].includes(error?.code)) throw error;
+    // Windows 未开启开发者模式时文件符号链接会报 EPERM；目录 junction
+    // 不需要额外权限，同样能覆盖“调用路径与真实路径不同”的场景。
+    try {
+      const directoryLink = path.join(dir, 'worktodo-cli');
+      symlinkSync(path.dirname(target), directoryLink, 'junction');
+      entry = path.join(directoryLink, 'main.js');
+    } catch (junctionError) {
+      t.skip(`当前平台无法创建符号链接（${error.code}/${junctionError.code}），跳过链接调用测试`);
+      return;
+    }
+  }
+
+  const result = spawnSync(process.execPath, [entry, '--version'], {
+    encoding: 'utf8',
+    timeout: 60_000,
+  });
+  assert.equal(result.status, 0, result.stderr || 'CLI 应退出 0');
+  assert.equal(result.stdout.trim(), '1.10.0');
+  assert.equal(result.stderr, '');
 });
 
 test('createCliContext 在指定目录打开数据库并提供可用的仓储与服务', async (t) => {

@@ -51,6 +51,24 @@ const EVENT = { id: EVENT_ID, taskId: SAME_ID, type: 'CREATE', occurredAt: NOW, 
 const OTHER_EVENT = { id: OTHER_EVENT_ID, taskId: OTHER_ID, type: 'CREATE', occurredAt: NOW, detail: null };
 const TAG = { id: TAG_ID, name: '客户', createdAt: NOW, updatedAt: NOW };
 const TEMPLATE = { id: TEMPLATE_ID, title: '周报', active: true, updatedAt: NOW };
+const RESOURCE_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const BASE_RESOURCE = {
+  id: RESOURCE_ID,
+  type: 'url',
+  title: '本机资料',
+  note: '',
+  url: 'https://local.example/',
+  fileName: null,
+  mimeType: null,
+  size: null,
+  lastModified: null,
+  storageMode: null,
+  blob: null,
+  content: null,
+  createdAt: NOW,
+  updatedAt: NOW,
+  revision: 0,
+};
 
 function legacyTask(overrides = {}) {
   const task = { ...OTHER_TASK, ...overrides };
@@ -654,15 +672,20 @@ test('不接受未知导入模式', async () => {
   }
 });
 
-/* 资料仓库的替身：只需 BackupService 用到的那两个方法。 */
+/* 资料仓库的替身：只需 BackupService 用到的那两个方法，并模拟真实仓储
+   在未请求 includeBlobs 时只返回元数据的行为。 */
 class FakeResourceRepository {
   constructor(resources = [], taskResources = []) {
     this.resources = resources;
     this.taskResources = taskResources;
   }
 
-  async exportAll() {
-    return structuredClone({ resources: this.resources, taskResources: this.taskResources });
+  async exportAll({ includeBlobs = false } = {}) {
+    const snapshot = structuredClone({ resources: this.resources, taskResources: this.taskResources });
+    if (!includeBlobs) {
+      snapshot.resources = snapshot.resources.map((resource) => ({ ...resource, blob: null }));
+    }
+    return snapshot;
   }
 
   async replaceAll(snapshot) {
@@ -682,6 +705,88 @@ function createBackupServiceWithResources({ storage, resources, taskResources })
   });
   return { backup, repo, resourceRepository, restoreChrome };
 }
+
+test('预览与 merge 的冲突检测包含同 UUID 资料', async () => {
+  const incomingResource = {
+    ...BASE_RESOURCE,
+    title: '导入较新资料',
+    url: 'https://incoming.example/',
+    updatedAt: LATER,
+    revision: 1,
+  };
+  const incoming = backupFile({
+    resources: [incomingResource],
+    taskResources: [],
+    resourceCopyWarnings: 0,
+  });
+  const { backup, resourceRepository, restoreChrome } = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [],
+  });
+  try {
+    const preview = await backup.previewImport(JSON.stringify(incoming));
+    const merged = await backup.importBackup(JSON.stringify(incoming), 'merge');
+    const resourceConflicts = (result) => result.conflicts
+      .filter(({ entity }) => entity === 'resources')
+      .map(({ entity, id }) => ({ entity, id }));
+
+    assert.deepEqual(resourceConflicts(preview), [{ entity: 'resources', id: RESOURCE_ID }]);
+    assert.deepEqual(resourceConflicts(merged), [{ entity: 'resources', id: RESOURCE_ID }]);
+    // 冲突比较使用本机资料集合，merge 仍按 updatedAt 选择较新的导入版本。
+    assert.equal(
+      resourceRepository.resources.find(({ id }) => id === RESOURCE_ID).title,
+      '导入较新资料',
+    );
+  } finally {
+    restoreChrome();
+  }
+});
+
+test('清除所有数据失败时恢复资料 Blob 副本', async () => {
+  class FailingAfterResourceClear extends FakeResourceRepository {
+    async replaceAll(snapshot) {
+      // 让资料清空这一步失败，回滚用的恢复点写入必须仍然可用。
+      if ((snapshot.resources ?? []).length === 0) {
+        this.resources = [];
+        this.taskResources = [];
+        throw new Error('资料清空失败');
+      }
+      await super.replaceAll(snapshot);
+    }
+  }
+
+  const blob = new Blob(['本地副本内容'], { type: 'text/plain' });
+  const resource = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'report.txt',
+    mimeType: 'text/plain',
+    size: blob.size,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob,
+  };
+  const storage = new InMemoryStorageArea();
+  const restoreChrome = installStorage(storage);
+  const repo = new InMemoryTaskRepository([BASE_TASK], [CATEGORY], [EVENT]);
+  const resourceRepository = new FailingAfterResourceClear([resource], []);
+  const backup = new BackupService(repo, {
+    now: () => NOW,
+    appVersion: '0.1.0',
+    resourceRepository,
+  });
+  try {
+    await assert.rejects(() => backup.clearAllData(), /资料清空失败/);
+    const [restored] = resourceRepository.resources;
+    assert.equal(restored.id, RESOURCE_ID);
+    assert.ok(restored.blob instanceof Blob, '恢复点必须保留 Blob 副本');
+    assert.equal(await restored.blob.text(), '本地副本内容');
+  } finally {
+    restoreChrome();
+  }
+});
 
 test('清除所有数据清空业务数据但保留设置并清空 metadata', async () => {
   const storage = new InMemoryStorageArea();

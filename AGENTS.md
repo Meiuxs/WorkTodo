@@ -50,14 +50,14 @@
 
 ## 多运行时（P1）
 
-- 扩展运行时不依赖 Node、npm 或网络；服务器/CLI/MCP 要求 Node 24+，运行时零第三方依赖。
+- 扩展运行时不依赖 Node、npm 或网络；服务器与 CLI 要求 Node 24+，运行时零第三方依赖。stdio MCP 计划在 P2 提供，P1 不包含 `mcp/` 目录。
 - 服务器数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`。
-- HTTP 只监听回环地址；导入前必须停止服务器；目录备份导入要求 `--replace`。
+- HTTP 只监听回环地址；导入前必须停止服务器。当前 `import` 只读取单个备份 JSON 文件；目录备份导入计划在 P3 提供，并会要求 `--replace`。
 - 新增/修改服务端代码后，先运行 `npm test`，再运行 `npm run package:server` 与 `npm run verify:package:server`。
 
 ## 测试执行与隔离
 
-- 全量验证入口固定为 `npm test`：依次运行单元测试、共享环境 E2E 和并发冲突 E2E；不要以单独的 E2E 分组结果替代全量验证。
+- 全量验证入口固定为 `npm test`：依次运行单元测试、共享环境 E2E、并发冲突 E2E 和 Web E2E；不要以单独的 E2E 分组结果替代全量验证。
 - `npm run test:e2e:shared` 运行除两个并发编辑冲突用例外的全部 E2E。该组按 Playwright worker 复用扩展实例，并在每条用例前重置扩展数据；这是缩短 E2E 时长的主要手段。
 - `npm run test:e2e:conflict` 只运行两个并发编辑冲突用例，固定 `--workers=1`，且每条用例使用独立浏览器环境。不得把这两个用例改回共享环境，也不得移除其保存时序同步点，否则会重新引入跨页面 IndexedDB 竞争导致的偶发失败。
 - E2E 用例是否归入冲突隔离组由 `package.json` 中两条用例标题的 `--grep` / `--grep-invert` 共同定义。新增涉及两个 Dashboard/页面同时编辑同一任务 revision 的用例时，必须同步加入该正则表达式并使用 `isolatedExtension` fixture；改名现有两条冲突用例时，也必须同步更新脚本。

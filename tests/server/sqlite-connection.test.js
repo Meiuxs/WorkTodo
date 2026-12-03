@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,6 +20,31 @@ async function createDataDir() {
 function deadProcessPid() {
   return spawnSync(process.execPath, ['-e', '']).pid;
 }
+
+test('数据目录与数据库文件使用私有权限', async (t) => {
+  const parent = await createDataDir();
+  const dataDir = path.join(parent, 'nested');
+  const connection = await openDatabase({ dataDir });
+  try {
+    if (process.platform === 'win32') {
+      // Windows 忽略 POSIX 权限位，只验证目录与数据库文件正常创建。
+      assert.equal(existsSync(connection.dbPath), true);
+      t.diagnostic('Windows 忽略 POSIX 权限位，跳过 mode 断言');
+      return;
+    }
+    assert.equal(statSync(dataDir).mode & 0o777, 0o700);
+    assert.equal(statSync(connection.dbPath).mode & 0o777, 0o600);
+    for (const suffix of ['-wal', '-shm']) {
+      const file = `${connection.dbPath}${suffix}`;
+      if (existsSync(file)) {
+        assert.equal(statSync(file).mode & 0o777, 0o600, `${suffix} 应使用 0600`);
+      }
+    }
+  } finally {
+    connection.db.close();
+    await rm(parent, { recursive: true, force: true });
+  }
+});
 
 test('SQLite 建库、版本、WAL 与事务回滚', async () => {
   const dataDir = await createDataDir();

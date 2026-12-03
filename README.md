@@ -19,13 +19,21 @@ Windows 下 E2E 默认使用 Microsoft Edge。可通过 `PLAYWRIGHT_CHANNEL` 指
 
 ## 本地 Web 与 CLI
 
-服务器、CLI 与 MCP 要求 Node.js 24+，运行时零第三方依赖。Web 工作台与 CLI 读写同一个服务器侧 SQLite 数据库：
+服务器与 CLI 要求 Node.js 24+，运行时零第三方依赖；stdio MCP 计划在 P2 提供，P1 不包含 `mcp/` 目录。Web 工作台与 CLI 读写同一个服务器侧 SQLite 数据库：
 
 ```bash
+# 仓库内开发
 npm run serve
 npm run cli -- add "写周报" --date today
 npm run cli -- list today
+
+# 解压服务器包后（生成的 package.json 没有 scripts）
+node server/main.js serve
+node cli/main.js add "写周报" --date today
+node cli/main.js list today
 ```
+
+当前 `import` 只读取单个备份 JSON 文件；目录备份导入计划在 P3 提供，并会要求显式 `--replace`。
 
 HTTP 只监听回环地址。扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
 

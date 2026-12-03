@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
+import { ensurePrivateDirectory, secureDatabaseFiles } from '../data-dir.js';
 import { migrate, readUserVersion } from './migrations.js';
 import { acquireMigrationLock, isServerRunning } from './lock.js';
 import { withBusyRetry } from './busy.js';
@@ -37,14 +37,18 @@ export async function openDatabase({
   dataDir, migrate: runMigrations = true, isServer = false,
   busyTimeout = 3000, busyDelays,
 }) {
-  mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
+  ensurePrivateDirectory(dataDir);
+  ensurePrivateDirectory(path.join(dataDir, 'backups'));
   const dbPath = path.join(dataDir, 'worktodo.db');
   const db = new DatabaseSync(dbPath);
+  secureDatabaseFiles(dbPath);
   try {
     // busy_timeout 必须先于任何可能加锁的语句：并发打开时，切换 WAL 需要
     // 独占锁，若此时才设置 busy_timeout 会直接抛出 database is locked。
     db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
     await withBusyRetry(() => db.exec('PRAGMA journal_mode = WAL'), busyDelays);
+    // WAL 切换会创建 -wal/-shm，创建后立即收紧为 0600。
+    secureDatabaseFiles(dbPath);
     db.exec('PRAGMA synchronous = NORMAL');
     db.exec('PRAGMA foreign_keys = OFF');
   } catch (error) {
@@ -67,6 +71,8 @@ export async function openDatabase({
       lock = acquireMigrationLock(dataDir);
     }
     await migrate(connection);
+    // 迁移是首次批量写入，可能在这时才创建 -wal/-shm。
+    secureDatabaseFiles(dbPath);
     return connection;
   } catch (error) {
     // 迁移或加锁失败时必须关闭句柄，否则 Windows 上会锁住数据库文件。

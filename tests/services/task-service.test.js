@@ -182,6 +182,21 @@ test('过期 revision 优先报告 ConflictError，当前 revision 仍报 Transi
   );
 });
 
+test('编辑计划日期时过期 revision 同样优先报告 ConflictError', async () => {
+  const { service } = createService();
+  const completed = await service.complete('t1', 0);
+
+  await assert.rejects(
+    () => service.edit('t1', { scheduledDate: '2026-09-20' }, 0),
+    (error) => error.name === 'ConflictError' && /其他编辑更新/.test(error.message),
+  );
+  // revision 是最新的，此时的冲突来自任务已完成后不能再重新安排。
+  await assert.rejects(
+    () => service.edit('t1', { scheduledDate: '2026-09-20' }, completed.task.revision),
+    (error) => error.name === 'TransitionError',
+  );
+});
+
 test('重新安排使用 RESCHEDULE 事件并保留首次计划日期', async () => {
   const { service } = createService();
   const result = await service.reschedule('t1', '2026-09-16', 0);

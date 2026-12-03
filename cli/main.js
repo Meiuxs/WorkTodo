@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
-import path from 'node:path';
 
+import { isMainModule } from '../server/runtime/is-main-module.js';
 import { parseArgv, UsageError } from './args.js';
 import { createCliContext } from './context.js';
 import { printError, printResult } from './output.js';
@@ -74,7 +73,6 @@ export async function runCli(argv, io = process) {
   }
 }
 
-if (process.argv[1] !== undefined
-  && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {
+if (isMainModule(import.meta.url)) {
   process.exitCode = await runCli(process.argv.slice(2));
 }

@@ -1,7 +1,7 @@
-import { mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import { ensurePrivateDirectory } from '../server/storage/data-dir.js';
 import { openDatabase, withTransaction } from '../server/storage/sqlite/connection.js';
 import { createSqliteRepositories } from '../server/storage/sqlite/index.js';
 import { TaskService } from '../src/services/task-service.js';
@@ -21,7 +21,7 @@ export function defaultDataDir() {
 }
 
 export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR ?? defaultDataDir(), migrate = true } = {}) {
-  mkdirSync(dataDir, { recursive: true });
+  ensurePrivateDirectory(dataDir);
   const connection = await openDatabase({ dataDir, migrate });
   const repositories = createSqliteRepositories({ connection });
   const taskService = new TaskService(repositories.tasks);

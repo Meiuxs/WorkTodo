@@ -41,13 +41,18 @@ export class TaskService {
     return task;
   }
 
+  // 乐观并发优先于状态迁移与编辑校验：过期 revision 应稳定报告 ConflictError，
+  // 而不是因为重新读取后的状态已变化而先抛 TransitionError。edit 与 #transition
+  // 共用同一检查，避免两条路径的冲突语义漂移。
+  #assertExpectedRevision(task, expectedRevision) {
+    if (typeof expectedRevision === 'number' && expectedRevision !== task.revision) {
+      throw new ConflictError(task.id);
+    }
+  }
+
   async #transition(id, expectedRevision, action, type, detail = null, adjust = (task) => task) {
     const current = await this.#task(id);
-    // 乐观并发优先于状态迁移：过期 revision 应稳定报告 ConflictError，
-    // 而不是因为重新读取后的状态已变化而先抛 TransitionError。
-    if (typeof expectedRevision === 'number' && expectedRevision !== current.revision) {
-      throw new ConflictError(id);
-    }
+    this.#assertExpectedRevision(current, expectedRevision);
     const now = this.#now();
     const next = adjust(transitionTask(current, action, now), now);
     validateTask(next);
@@ -73,6 +78,7 @@ export class TaskService {
 
   async edit(id, changes, expectedRevision) {
     const current = await this.#task(id);
+    this.#assertExpectedRevision(current, expectedRevision);
     const input = changes ?? {};
     const hasScheduledDate = Object.hasOwn(input, 'scheduledDate');
     const scheduled = hasScheduledDate && input.scheduledDate !== current.scheduledDate
