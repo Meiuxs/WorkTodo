@@ -161,6 +161,81 @@ test('401 刷新配置后只重试一次', async () => {
   assert.equal(tokenIndex(), 2);
 });
 
+test('配置读取失败后下一次调用可恢复', async () => {
+  let configCalls = 0;
+  let fetchCalls = 0;
+  const repositories = createHttpRepositories({
+    baseUrl: BASE_URL,
+    getConfig: async () => {
+      configCalls += 1;
+      if (configCalls === 1) throw new Error('配置读取失败');
+      return { token: 'fresh' };
+    },
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      return success({ id: 't1' });
+    },
+  });
+
+  await assert.rejects(() => repositories.tasks.get('t1'), /配置读取失败/);
+  assert.equal(fetchCalls, 0);
+
+  assert.deepEqual(await repositories.tasks.get('t1'), { id: 't1' });
+  assert.equal(configCalls, 2);
+  assert.equal(fetchCalls, 1);
+});
+
+test('并发 401 只触发一次配置刷新', async () => {
+  let configCalls = 0;
+  const requestTokens = [];
+  const repositories = createHttpRepositories({
+    baseUrl: BASE_URL,
+    getConfig: async () => {
+      configCalls += 1;
+      return { token: `token-${configCalls}` };
+    },
+    fetchImpl: async (url, init) => {
+      const token = init.headers['X-WorkTodo-Token'];
+      requestTokens.push(token);
+      if (token === 'token-1') {
+        return failure({ name: 'UnauthorizedError', code: 'UNAUTHORIZED', message: '令牌无效' }, 401);
+      }
+      return success([]);
+    },
+  });
+
+  await Promise.all([repositories.tasks.list(), repositories.tasks.list()]);
+
+  assert.equal(configCalls, 2);
+  assert.equal(requestTokens.filter((token) => token === 'token-1').length, 2);
+  assert.equal(requestTokens.filter((token) => token === 'token-2').length, 2);
+});
+
+test('重试前丢弃第一个 401 响应体', async () => {
+  let cancelled = 0;
+  let fetchCalls = 0;
+  const repositories = createHttpRepositories({
+    baseUrl: BASE_URL,
+    getConfig: async () => ({ token: fetchCalls === 0 ? 'stale' : 'fresh' }),
+    fetchImpl: async () => {
+      fetchCalls += 1;
+      if (fetchCalls === 1) {
+        return {
+          ok: false,
+          status: 401,
+          body: { cancel: async () => { cancelled += 1; } },
+          text: async () => JSON.stringify({ ok: false, error: { name: 'UnauthorizedError', message: '令牌无效' } }),
+        };
+      }
+      return success([]);
+    },
+  });
+
+  assert.deepEqual(await repositories.tasks.list(), []);
+  assert.equal(cancelled, 1);
+  assert.equal(fetchCalls, 2);
+});
+
 test('第二次 401 直接抛出错误，不再重试', async () => {
   let fetchCalls = 0;
   let configCalls = 0;
@@ -294,16 +369,22 @@ test('非 Blob 资料字段原样传递', async () => {
 
 test('分类迁移与标签删除只发送可序列化的 updatedAt', async () => {
   const { repositories, calls } = createHarness(async () => success([]));
+  // 用 BigInt 和循环引用代替函数：若适配器泄漏整个 options，
+  // JSON.stringify 会抛错，而不是像函数那样被静默丢弃。
+  const circular = {};
+  circular.self = circular;
 
   await repositories.tasks.deleteCategoryAndMoveTasks('c1', null, {
     updatedAt: NOW,
-    createEvent: () => { throw new Error('createEvent 不应被序列化'); },
+    big: 1n,
+    circular,
   });
   assert.deepEqual(calls[0].body.args, ['c1', null, { updatedAt: NOW }]);
 
   await repositories.tags.deleteAndDetach('tag1', {
     updatedAt: NOW,
-    createEvent: () => { throw new Error('createEvent 不应被序列化'); },
+    big: 1n,
+    circular,
   });
   assert.deepEqual(calls[1].body.args, ['tag1', { updatedAt: NOW }]);
 });

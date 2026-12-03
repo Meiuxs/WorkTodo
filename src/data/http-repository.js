@@ -90,20 +90,35 @@ async function readBody(response) {
 export function createHttpRepositories({ baseUrl, fetchImpl = fetch, getConfig }) {
   let configPromise = null;
   const config = () => {
-    configPromise ??= getConfig();
+    if (configPromise === null) {
+      // 失败不缓存：reject 后清空，下一次调用重新尝试 getConfig（服务器重启后可恢复）。
+      const pending = Promise.resolve()
+        .then(() => getConfig())
+        .catch((error) => {
+          if (configPromise === pending) configPromise = null;
+          throw error;
+        });
+      configPromise = pending;
+    }
     return configPromise;
   };
 
   async function send(payload, retried = false) {
-    const { token } = await config();
+    const currentConfig = config();
+    const { token } = await currentConfig;
     const response = await fetchImpl(`${baseUrl}${COMMAND_PATH}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-WorkTodo-Token': token },
       body: JSON.stringify(payload),
     });
     // 401 视为令牌过期：清空缓存配置后按原载荷重试一次。
+    // 并发请求都拿到 401 时，只让第一个请求刷新配置，其余请求复用共享的刷新结果。
     if (response?.status === 401 && !retried) {
-      configPromise = null;
+      if (configPromise === currentConfig) configPromise = null;
+      // 丢弃未读取的响应体，避免 keep-alive 连接被半消费的响应占住。
+      if (typeof response?.body?.cancel === 'function') {
+        try { await response.body.cancel(); } catch { /* 取消失败不影响重试 */ }
+      }
       return send(payload, true);
     }
     const body = await readBody(response);
