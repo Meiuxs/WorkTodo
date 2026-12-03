@@ -898,12 +898,12 @@ export function mountDashboard({ services, runtime }) {
 
 `mountDashboard` 内部必须使用 `services.taskService`、`services.subtaskService`、`services.recurringService`、`services.query`、`services.statistics`、`services.summaryService`、`services.resourceService`、`services.settingsRepository`、`services.backupService`、`services.csvService`、`services.tagService`。
 
-资料计数按能力位关闭，避免 Web 端逐任务 N+1：
+资料计数按能力位关闭，避免 Web 端逐任务 N+1。原第 93-95 行已有一个 `getResourceCounts` 函数声明，必须**原地删除它**，在 `viewOptions`（原第 299 行）之前只保留这一处条件版；两份声明会在同一作用域触发 `SyntaxError`，放到 `viewOptions` 之后又会因 TDZ 报错：
 
 ```js
 const getResourceCounts = capabilities.resources
   ? async (tasks) => new Map(await Promise.all(tasks.map(async (task) => [
-      task.id, (await services.resourceService.listTaskIds(task.id)).length,
+      task.id, (await resourceService.listTaskIds(task.id)).length,
     ])))
   : undefined;
 ```
@@ -1180,7 +1180,7 @@ git commit -m "重构：抽取工作台共享装配并增加运行时能力位"
 **Interfaces:**
 - Produces: `REPOSITORY_METHODS`、`NULLABLE_METHODS`、`VOID_METHODS`、`HTTP_COMMAND_METHODS`；`registerRepositoryContract({ label, createRepositories })`。
 - `createRepositories()` 返回 `{ tasks, tags, templates, resources, settings }`，可选 `dispose()`；套件在每个用例结束时调用 `dispose`。
-- `tests/helpers/fake-indexed-db.js` 导出 `createFakeIndexedDatabase(options)` 与 `installIdbKeyRange()`。
+- `tests/helpers/fake-indexed-db.js` 导出 `IndexedDbFake`、`installIdbKeyRange()` 与 `asyncRequest(result)`（原测试里的 `ConstraintRaceDatabase` 仍需要它）。
 
 - [ ] **Step 1: 创建 contracts.js**
 
@@ -1337,17 +1337,17 @@ registerRepositoryContract({
 
 `tests/services/repository-contract.test.js` 里已有手写的 IndexedDB 替身。把它抽出，避免契约套件再复制一份：
 
-1. 新建 `tests/helpers/fake-indexed-db.js`，把原文件第 50-58 行的 `globalThis.IDBKeyRange` 定义改成导出的 `installIdbKeyRange()`；把第 60-212 行的 `asyncRequest`、`keysFor`、`IndexedDbFake`、`compareIndexedKeys` 原样搬入并导出 `IndexedDbFake`。
+1. 新建 `tests/helpers/fake-indexed-db.js`，把原文件第 50-58 行的 `globalThis.IDBKeyRange` 定义改成导出的 `installIdbKeyRange()`；把第 60-212 行的 `asyncRequest`、`keysFor`、`IndexedDbFake`、`compareIndexedKeys` 原样搬入，并导出 `IndexedDbFake` 与 `asyncRequest`。文件顶部补 `import { createSearchIndexRecord } from '../../src/data/search-index.js';`——替身构造函数会用它在 `searchIndex` store 里建记录，不补会直接 `ReferenceError`。
 2. 替身构造函数补齐资料相关 store：`resources: new Map()` 与 `resourceBlobs: new Map()`，并在非 `searchIndex` 的索引表里补 `resourceId: { keyPath: 'resourceId' }`（`taskResources` 的 `resourceId` 索引）。
 3. 原测试文件删除这段本地实现，改为：
 
 ```js
-import { IndexedDbFake, installIdbKeyRange } from '../helpers/fake-indexed-db.js';
+import { IndexedDbFake, asyncRequest, installIdbKeyRange } from '../helpers/fake-indexed-db.js';
 
 installIdbKeyRange();
 ```
 
-其余 `new IndexedDbFake(...)` 调用点不改。
+`ConstraintRaceDatabase`（原第 225-261 行）继续调用 `asyncRequest`，因此必须导入；其余 `new IndexedDbFake(...)` 调用点不改。
 
 新建 `tests/contract/indexeddb.test.js`：
 
@@ -1591,6 +1591,7 @@ import path from 'node:path';
 import { migrate, readUserVersion } from './migrations.js';
 import { acquireMigrationLock, isServerRunning } from './lock.js';
 import { withBusyRetry } from './busy.js';
+import { SERVER_SCHEMA_VERSION } from './schema.js';
 
 export async function openDatabase({ dataDir, migrate: runMigrations = true, isServer = false }) {
   mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
@@ -1605,7 +1606,7 @@ export async function openDatabase({ dataDir, migrate: runMigrations = true, isS
   if (readUserVersion(db) !== SERVER_SCHEMA_VERSION && !isServer && isServerRunning(dataDir)) {
     db.close();
     const error = new Error('服务器正在运行，请先停止服务器再升级数据库');
-    error.name = 'UsageError';
+    error.name = 'ServerRunningError';
     throw error;
   }
   // 已是最新版本时不加锁，避免并发启动的 CLI 在 migration.lock 上互相阻塞。
@@ -4127,7 +4128,8 @@ export function exitCodeFor(error) {
   if (error?.name === 'UsageError') return EXIT.usage;
   if (error?.name === 'ConflictError') return EXIT.conflict;
   if (['ValidationError', 'TransitionError', 'ConstraintError'].includes(error?.name)) return EXIT.validation;
-  if (error?.name === 'BusyError') return EXIT.internal;
+  // 数据库忙、schema 过新、服务器正在运行都属于内部/环境错误（spec §10.2）。
+  if (['BusyError', 'ServerRunningError'].includes(error?.name)) return EXIT.internal;
   return EXIT.internal;
 }
 
@@ -4231,6 +4233,9 @@ import path from 'node:path';
 
 import { createCliContext } from '../../cli/context.js';
 import { runCli } from '../../cli/main.js';
+import { createServerApp } from '../../server/app.js';
+import { createHttpRepositories } from '../../src/data/http-repository.js';
+import { createTask } from '../../src/domain/task.js';
 
 function capture() {
   const out = { stdout: '', stderr: '' };
@@ -4253,6 +4258,39 @@ test('add/list/done 操作同一 SQLite 数据', async () => {
     assert.equal(await runCli(['done', created.task.id.slice(0, 8), '--json', '--data-dir', dataDir], io), 0);
     assert.equal(JSON.parse(out.stdout).task.lifecycle, 'completed');
   } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('CLI 与 Web/HTTP 读写同一数据目录', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-web-'));
+  const app = await createServerApp({ dataDir });
+  try {
+    await new Promise((resolve, reject) => {
+      app.instance.server.once('error', reject);
+      app.instance.server.listen(0, '127.0.0.1', resolve);
+    });
+    const port = app.instance.server.address().port;
+    const http = createHttpRepositories({
+      baseUrl: `http://127.0.0.1:${port}`,
+      getConfig: async () => ({ token: app.instance.token }),
+    });
+
+    const { out, io } = capture();
+    assert.equal(await runCli(['add', 'CLI 任务', '--date', 'inbox', '--json', '--data-dir', dataDir], io), 0);
+    const created = JSON.parse(out.stdout).task;
+    assert.equal((await http.tasks.get(created.id)).title, 'CLI 任务');
+
+    const webTask = createTask({ title: '网页任务' }, '2026-12-03T08:00:00.000Z', 'web-task-1');
+    await http.tasks.create(webTask, {
+      id: 'web-event-1', taskId: webTask.id, type: 'CREATE', occurredAt: '2026-12-03T08:00:00.000Z', detail: null,
+    });
+
+    out.stdout = '';
+    assert.equal(await runCli(['list', 'inbox', '--json', '--data-dir', dataDir], io), 0);
+    assert.deepEqual(JSON.parse(out.stdout).map((task) => task.title).sort(), ['CLI 任务', '网页任务']);
+  } finally {
+    await app.close();
     await rm(dataDir, { recursive: true, force: true });
   }
 });
@@ -4401,7 +4439,7 @@ export async function listCommand(parsed, context) {
     : scope === 'week' ? (await context.query.week(today)).tasks
     : scope === 'completed' ? await context.query.completed()
     : scope === 'trash' ? await context.query.trashed()
-    : scope === 'all' ? await context.query.all()
+    : scope === 'all' ? await context.query.search({})
     : (() => { throw new UsageError(`未知列表：${scope}`); })();
   return tasks.map((task) => ({ id: task.id.slice(0, 8), title: task.title, lifecycle: task.lifecycle, scheduledDate: task.scheduledDate }));
 }
@@ -4621,7 +4659,7 @@ test('服务器运行时拒绝导入', async () => {
       pid: process.pid, createdAt: '2026-12-03T08:00:00.000Z',
     }));
     const { io } = capture();
-    assert.equal(await runCli(['import', file, '--json', '--data-dir', dataDir], io), 2);
+    assert.equal(await runCli(['import', file, '--json', '--data-dir', dataDir], io), 5);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
@@ -4643,7 +4681,11 @@ import { UsageError } from '../args.js';
 export async function importCommand(parsed, context) {
   const file = parsed.positionals[0];
   if (file === undefined) throw new UsageError('import 需要备份文件路径');
-  if (isServerRunning(context.dataDir)) throw new UsageError('服务器正在运行，请先停止服务器再导入');
+  if (isServerRunning(context.dataDir)) {
+    const error = new Error('服务器正在运行，请先停止服务器再导入');
+    error.name = 'ServerRunningError';
+    throw error;
+  }
   const text = await readFile(file, 'utf8');
   const mode = parsed.options.replace === true ? 'replace' : 'merge';
   return context.withTransaction(() => context.backupService.importBackup(text, mode));
@@ -4933,7 +4975,7 @@ Expected: 全部通过；扩展包不含 `server/`、`cli/`、`mcp/`、`node:sql
 | --- | --- | --- |
 | 1 | `npm test` 全绿 | `npm test` |
 | 2 | Web「快速新增 → 安排日期 → 完成」 | `tests/e2e-web/core.spec.js`：`快速新增、安排今天并完成` |
-| 3 | CLI 与 Web 同一数据；重复任务生成下一实例；父任务子任务确认 | `tests/cli/cli-task-commands.test.js`：`add/list/done 操作同一 SQLite 数据`、`done 完成重复任务时生成下一实例`、`done 对含未完成子任务的父任务：默认拒绝，--force 级联完成` |
+| 3 | CLI 与 Web 同一数据；重复任务生成下一实例；父任务子任务确认 | `tests/cli/cli-task-commands.test.js`：`CLI 与 Web/HTTP 读写同一数据目录`、`done 完成重复任务时生成下一实例`、`done 对含未完成子任务的父任务：默认拒绝，--force 级联完成` |
 | 4 | 扩展备份 `--replace` 数量一致；旧版 v2 模板可导入 | `tests/cli/cli-backup-doctor.test.js`：`import 扩展备份后数量一致，旧版 v2 模板可导入并可导出` |
 | 5 | 服务器关闭时 CLI 可读写；运行时导入被拒绝 | `tests/cli/cli-task-commands.test.js`（独立 `--data-dir` 读写）+ `tests/cli/cli-backup-doctor.test.js`：`服务器运行时拒绝导入` |
 | 6 | 并发写同一任务返回 revision 冲突（退出码 4） | `tests/cli/cli-concurrency.test.js` |
