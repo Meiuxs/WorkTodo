@@ -316,6 +316,19 @@ test('重复标签名与重复模板抛 ConstraintError', async () => {
   );
 });
 
+test('未绑定任务仓储时 deleteAndDetach 使用自带任务表', async () => {
+  const tags = new InMemoryTagRepository(
+    [{ id: 'tag1', name: '客户', createdAt: NOW, updatedAt: NOW }],
+    { tasks: [createTask({ title: '客户', tagIds: ['tag1'] }, NOW, 't1')] },
+  );
+  await tags.deleteAndDetach('tag1', {
+    updatedAt: NOW,
+    createEvent: (task) => ({ id: `d-${task.id}`, taskId: task.id, type: 'EDIT', occurredAt: NOW, detail: null }),
+  });
+  assert.deepEqual((await tags.getTask('t1')).tagIds, []);
+  assert.equal(await tags.get('tag1'), undefined);
+});
+
 test('InMemoryResourceRepository 保持 metadata、排序和副本形状', async () => {
   const repository = new InMemoryResourceRepository();
   await repository.create({
@@ -409,9 +422,52 @@ async deleteAndDetach(id, options) {
       throw error;
     }
   }
-  // 原有基于数组的实现保留，供只使用 tags/tasks 快照的旧测试使用。
+  if (!this.#tags.has(id)) throw new ValidationError(`标签 ${id} 不存在`);
+  if (typeof options?.createEvent !== 'function') {
+    throw new ValidationError('删除标签需要事件创建函数');
+  }
+  const snapshot = {
+    tags: new Map([...this.#tags].map(([tagId, tag]) => [tagId, clone(tag)])),
+    tasks: new Map([...this.#tasks].map(([taskId, task]) => [taskId, clone(task)])),
+    events: clone(this.#events),
+  };
+  try {
+    const affected = [...this.#tasks.values()]
+      .filter((task) => task.tagIds.includes(id))
+      .map((current) => {
+        const task = prepareTask({
+          ...current,
+          tagIds: current.tagIds.filter((tagId) => tagId !== id),
+          updatedAt: options.updatedAt,
+          revision: current.revision + 1,
+        });
+        return { task, event: prepareEvent(task.id, options.createEvent(task)) };
+      });
+    for (const item of affected) {
+      this.#tasks.set(item.task.id, item.task);
+      this.#addEvent(item.event);
+      if (this.#nextDeleteAndDetachFailure !== null) {
+        const { error, afterFirstWrite } = this.#nextDeleteAndDetachFailure;
+        this.#nextDeleteAndDetachFailure = null;
+        afterFirstWrite?.(clone({
+          tags: [...this.#tags.values()],
+          tasks: [...this.#tasks.values()],
+          events: this.#events,
+        }));
+        throw error;
+      }
+    }
+    this.#tags.delete(id);
+  } catch (error) {
+    this.#tags = snapshot.tags;
+    this.#tasks = snapshot.tasks;
+    this.#events = snapshot.events;
+    throw error;
+  }
 }
 ```
+
+保留原有 `#nextDeleteAndDetachFailure = null` 字段与 `failNextDeleteAndDetach(error, afterFirstWrite = null)` 方法；上面未绑定 `taskRepository` 的分支就是原有数组实现，`tests/services/tag-service.test.js` 中依赖 `failNextDeleteAndDetach` 的回滚用例必须继续通过。构造签名改为选项对象后，仓库内没有 `new InMemoryTagRepository(tags, tasks, events)` 的两段式调用点，无需兼容旧位置参数。
 
 - [ ] **Step 4: 增加 InMemoryResourceRepository**
 
@@ -754,6 +810,7 @@ git commit -m "重构：移除工作台内联样式以支持严格 CSP"
 - Modify: `src/dashboard/views/settings-view.js`
 - Modify: `src/dashboard/views/all-tasks-view.js`
 - Modify: `src/dashboard/shortcuts.js`
+- Modify: `src/dashboard/resource-picker.js`
 - Test: `tests/services/dashboard-capabilities.test.js`
 
 **Interfaces:**
@@ -826,8 +883,12 @@ export function mountDashboard({ services, runtime }) {
     resourceService, settingsRepository, backupService, csvService, tagService,
   } = services;
   const capabilities = runtime.capabilities;
-  const root = document.querySelector('#view-root');
-  // 第 78-587 行的其余 DOM 装配原样放在这里，并按下表替换 chrome.runtime：
+  // 原第 78-587 行整体粘贴到这里；第 78 行的 const root 是唯一声明，不要再单独声明一次。
+  // 以下三处必须显式接线（原调用点分别在 326、352、556 行附近）：
+  //   createSettingsView({ ...原参数, capabilities, confirmAction })
+  //   createResourcePicker({ ...原参数, referenceFiles: capabilities.referenceFiles })
+  //   createShortcutHandler({ ...原参数, enabledViews: capabilities.views })
+  // 其余 DOM 装配原样保留，并按下表替换 chrome.runtime：
   // 原第 348 行 sendMessage -> runtime.notifyTaskChanged(message.taskId)
   // 原第 368 行 chrome.runtime.sendMessage -> runtime.notifyTaskChanged(result.task.id)
   // 原第 564 行 chrome.runtime.onMessage.addListener -> runtime.onExternalChange(handler)
@@ -1008,24 +1069,40 @@ clearDialog?.addEventListener('close', () => {
 });
 ```
 
-`renderDataState` 已在 `#data-state` 不存在时提前返回，无需改动；分类相关的 `renderCategoryList` 也只在 `sections.has('categories')` 时绑定。
+`renderDataState` 已在 `#data-state` 不存在时提前返回，无需改动；分类相关的 `renderCategoryList` 也只在 `sections.has('categories')` 时绑定。除主题/导出/清空外，`#create-category`、`.category-list`、`#delete-category-dialog`、`#category-message` 等区块内查询也必须用 `?.` 或先判空：Web 端可以不渲染某个区块，未判空的 `addEventListener` 会直接抛错并让整页空白。
 
 - [ ] **Step 8: Web 禁用本机路径引用**
 
-`createResourcePicker` 增加 `referenceFiles = true` 参数；为 `false` 时强制上传副本，不提供“引用本机路径”模式：
+`createResourcePicker` 增加 `referenceFiles = true` 参数；为 `false` 时强制上传副本，不提供“引用本机路径”模式。注意 `updateTypeFields()` 每次切换类型都会重算 `data-resource-copy-field` 的可见性，必须同时受 `referenceFiles` 约束，否则切到 `file` 类型时副本字段会被重新显示：
 
 ```js
-if (!referenceFiles) {
-  saveCopy.checked = true;
-  saveCopy.disabled = true;
-  dialog.querySelector('[data-resource-copy-field]').hidden = true;
+export function createResourcePicker({ dialog, resourceService, onChanged, onError, referenceFiles = true }) {
+  // ...原查询与状态不变
+
+  function updateTypeFields() {
+    const isUrl = type.value === 'url';
+    const isSnippet = type.value === 'snippet';
+    const isFile = type.value === 'file';
+    dialog.querySelector('[data-resource-url-field]').hidden = !isUrl;
+    dialog.querySelector('[data-resource-snippet-field]').hidden = !isSnippet;
+    dialog.querySelector('[data-resource-file-field]').hidden = !isFile;
+    dialog.querySelector('[data-resource-copy-field]').hidden = !isFile || !referenceFiles;
+    url.required = isUrl;
+    content.required = isSnippet;
+    file.required = isFile;
+  }
+
+  if (!referenceFiles) {
+    saveCopy.checked = true;
+    saveCopy.disabled = true;
+  }
+  // 提交时：
+  const saveCopyValue = referenceFiles ? saveCopy.checked : true;
+  resource = await resourceService.createFile({ ..., saveCopy: saveCopyValue });
 }
-// 提交时：
-const saveCopyValue = referenceFiles ? saveCopy.checked : true;
-resource = await resourceService.createFile({ ..., saveCopy: saveCopyValue });
 ```
 
-`task-editor.js` 把 `capabilities.referenceFiles` 透传给 `createResourcePicker`；Web 端 capabilities 设为 `false`。
+接线点只在 `app.js`：原第 352 行附近的 `createResourcePicker({ dialog, resourceService, onChanged, onError })` 改为传入 `referenceFiles: capabilities.referenceFiles`。`task-editor.js` 不直接创建 ResourcePicker（只通过 `app.js` 注入的打开回调），不要在其内部读取 `capabilities`；Web 端 `capabilities.referenceFiles` 设为 `false`。
 
 新增标签管理 section（仅 `sections.has('tags')` 时输出）：
 
@@ -1083,7 +1160,7 @@ Expected: PASS，扩展行为不回归。
 - [ ] **Step 11: 提交**
 
 ```bash
-git add src/dashboard/index.js src/dashboard/app.js src/dashboard/main-extension.js src/dashboard/views/settings-view.js src/dashboard/views/all-tasks-view.js src/dashboard/shortcuts.js tests/services/dashboard-capabilities.test.js
+git add src/dashboard/index.js src/dashboard/app.js src/dashboard/main-extension.js src/dashboard/capabilities.js src/dashboard/views/settings-view.js src/dashboard/views/all-tasks-view.js src/dashboard/shortcuts.js src/dashboard/resource-picker.js tests/services/dashboard-capabilities.test.js
 git commit -m "重构：抽取工作台共享装配并增加运行时能力位"
 ```
 
@@ -1095,11 +1172,15 @@ git commit -m "重构：抽取工作台共享装配并增加运行时能力位"
 - Create: `src/data/contracts.js`
 - Create: `tests/contract/repository-suite.js`
 - Create: `tests/contract/in-memory.test.js`
-- Test: `tests/contract/in-memory.test.js`
+- Create: `tests/contract/indexeddb.test.js`
+- Create: `tests/helpers/fake-indexed-db.js`
+- Modify: `tests/services/repository-contract.test.js`（改用抽出的 IndexedDB 替身）
+- Test: `tests/contract/in-memory.test.js`、`tests/contract/indexeddb.test.js`
 
 **Interfaces:**
 - Produces: `REPOSITORY_METHODS`、`NULLABLE_METHODS`、`VOID_METHODS`、`HTTP_COMMAND_METHODS`；`registerRepositoryContract({ label, createRepositories })`。
-- `createRepositories()` 返回 `{ tasks, tags, templates, resources, settings }`。
+- `createRepositories()` 返回 `{ tasks, tags, templates, resources, settings }`，可选 `dispose()`；套件在每个用例结束时调用 `dispose`。
+- `tests/helpers/fake-indexed-db.js` 导出 `createFakeIndexedDatabase(options)` 与 `installIdbKeyRange()`。
 
 - [ ] **Step 1: 创建 contracts.js**
 
@@ -1124,7 +1205,8 @@ export const NULLABLE_METHODS = new Set([
 ]);
 
 export const VOID_METHODS = new Set([
-  'tasks.replaceAll', 'resources.replaceAll', 'tags.deleteAndDetach',
+  'tasks.replaceAll', 'tags.deleteAndDetach',
+  'resources.replaceAll', 'resources.attachTask', 'resources.detachTask', 'resources.delete',
 ]);
 
 export const HTTP_COMMAND_METHODS = new Set([
@@ -1155,9 +1237,18 @@ import { createTask } from '../../src/domain/task.js';
 
 const NOW = '2026-12-03T08:00:00.000Z';
 
+// 每个用例单独建实现；实现可返回 dispose，用于关闭服务器、删除临时目录。
+async function withRepositories(createRepositories, body) {
+  const repositories = await createRepositories();
+  try {
+    await body(repositories);
+  } finally {
+    await repositories.dispose?.();
+  }
+}
+
 export function registerRepositoryContract({ label, createRepositories }) {
-  test(`${label}：任务创建、读取、更新与 revision 冲突`, async () => {
-    const { tasks } = await createRepositories();
+  test(`${label}：任务创建、读取、更新与 revision 冲突`, () => withRepositories(createRepositories, async ({ tasks }) => {
     const task = createTask({ title: '报价' }, NOW, 't1');
     await tasks.create(task, { id: 'e1', taskId: 't1', type: 'CREATE', occurredAt: NOW, detail: null });
     assert.equal((await tasks.get('t1')).title, '报价');
@@ -1165,10 +1256,9 @@ export function registerRepositoryContract({ label, createRepositories }) {
       () => tasks.update({ ...task, title: '改名' }, 99, { id: 'e2', taskId: 't1', type: 'EDIT', occurredAt: NOW, detail: null }),
       (error) => error.name === 'ConflictError',
     );
-  });
+  }));
 
-  test(`${label}：排序与空值`, async () => {
-    const { tasks } = await createRepositories();
+  test(`${label}：排序与空值`, () => withRepositories(createRepositories, async ({ tasks }) => {
     const parent = createTask({ title: '父' }, NOW, 'p');
     const z = { ...createTask({ title: '后' }, NOW, 'z'), parentId: 'p' };
     const a = { ...createTask({ title: '先' }, NOW, 'a'), parentId: 'p' };
@@ -1180,10 +1270,9 @@ export function registerRepositoryContract({ label, createRepositories }) {
     assert.deepEqual(await tasks.getMany(['z', 'missing', 'a']), [
       (await tasks.get('z')), (await tasks.get('a')),
     ]);
-  });
+  }));
 
-  test(`${label}：搜索、唯一约束与分类迁移`, async () => {
-    const { tasks } = await createRepositories();
+  test(`${label}：搜索、唯一约束与分类迁移`, () => withRepositories(createRepositories, async ({ tasks }) => {
     const task = createTask({ title: '客户报价' }, NOW, 's1');
     await tasks.create(task, { id: 'es1', taskId: 's1', type: 'CREATE', occurredAt: NOW, detail: null });
     assert.deepEqual((await tasks.search('报价')).map((item) => item.id), ['s1']);
@@ -1197,10 +1286,9 @@ export function registerRepositoryContract({ label, createRepositories }) {
       createEvent: (item) => ({ id: `m-${item.id}`, taskId: item.id, type: 'EDIT', occurredAt: NOW, detail: { fromCategoryId: 'c1', toCategoryId: null } }),
     });
     assert.equal(moved.length, 0);
-  });
+  }));
 
-  test(`${label}：标签删除会移除任务标签并递增 revision`, async () => {
-    const { tasks, tags } = await createRepositories();
+  test(`${label}：标签删除会移除任务标签并递增 revision`, () => withRepositories(createRepositories, async ({ tasks, tags }) => {
     const task = createTask({ title: '客户', tagIds: ['tag1'] }, NOW, 't1');
     await tasks.create(task, { id: 'e1', taskId: 't1', type: 'CREATE', occurredAt: NOW, detail: null });
     await tags.create({ id: 'tag1', name: '客户', createdAt: NOW, updatedAt: NOW });
@@ -1211,7 +1299,7 @@ export function registerRepositoryContract({ label, createRepositories }) {
     const updated = await tasks.get('t1');
     assert.deepEqual(updated.tagIds, []);
     assert.equal(updated.revision, 1);
-  });
+  }));
 }
 ```
 
@@ -1245,16 +1333,61 @@ registerRepositoryContract({
 });
 ```
 
-- [ ] **Step 4: 运行**
+- [ ] **Step 4: 抽出 IndexedDB 替身并接入契约套件**
 
-Run: `node --test tests/contract/in-memory.test.js`
-Expected: PASS（若失败，先修 Task 2 的替身，不要在套件里放宽断言）。
+`tests/services/repository-contract.test.js` 里已有手写的 IndexedDB 替身。把它抽出，避免契约套件再复制一份：
 
-- [ ] **Step 5: 提交**
+1. 新建 `tests/helpers/fake-indexed-db.js`，把原文件第 50-58 行的 `globalThis.IDBKeyRange` 定义改成导出的 `installIdbKeyRange()`；把第 60-212 行的 `asyncRequest`、`keysFor`、`IndexedDbFake`、`compareIndexedKeys` 原样搬入并导出 `IndexedDbFake`。
+2. 替身构造函数补齐资料相关 store：`resources: new Map()` 与 `resourceBlobs: new Map()`，并在非 `searchIndex` 的索引表里补 `resourceId: { keyPath: 'resourceId' }`（`taskResources` 的 `resourceId` 索引）。
+3. 原测试文件删除这段本地实现，改为：
+
+```js
+import { IndexedDbFake, installIdbKeyRange } from '../helpers/fake-indexed-db.js';
+
+installIdbKeyRange();
+```
+
+其余 `new IndexedDbFake(...)` 调用点不改。
+
+新建 `tests/contract/indexeddb.test.js`：
+
+```js
+import { registerRepositoryContract } from './repository-suite.js';
+import { IndexedDbFake, installIdbKeyRange } from '../helpers/fake-indexed-db.js';
+import { InMemoryStorageArea } from '../helpers/fakes.js';
+import { TaskRepository } from '../../src/data/task-repository.js';
+import { TagRepository } from '../../src/data/tag-repository.js';
+import { RecurringTemplateRepository } from '../../src/data/recurring-template-repository.js';
+import { ResourceRepository } from '../../src/data/resource-repository.js';
+import { SettingsRepository } from '../../src/data/settings-repository.js';
+
+installIdbKeyRange();
+
+registerRepositoryContract({
+  label: 'IndexedDB',
+  createRepositories: async () => {
+    const database = new IndexedDbFake();
+    return {
+      tasks: new TaskRepository(database),
+      tags: new TagRepository(database),
+      templates: new RecurringTemplateRepository(database),
+      resources: new ResourceRepository(database),
+      settings: new SettingsRepository(new InMemoryStorageArea()),
+    };
+  },
+});
+```
+
+- [ ] **Step 5: 运行**
+
+Run: `node --test tests/contract/in-memory.test.js tests/contract/indexeddb.test.js tests/services/repository-contract.test.js`
+Expected: PASS（若契约失败，先修 Task 2 的替身或既有仓储，不要在套件里放宽断言）。
+
+- [ ] **Step 6: 提交**
 
 ```bash
-git add src/data/contracts.js tests/contract/repository-suite.js tests/contract/in-memory.test.js
-git commit -m "测试：新增仓储端口契约与内存实现套件"
+git add src/data/contracts.js tests/contract/repository-suite.js tests/contract/in-memory.test.js tests/contract/indexeddb.test.js tests/helpers/fake-indexed-db.js tests/services/repository-contract.test.js
+git commit -m "测试：新增仓储端口契约与 IndexedDB/内存实现套件"
 ```
 
 ### Task 7: SQLite schema、连接、事务作用域与迁移
@@ -1264,12 +1397,14 @@ git commit -m "测试：新增仓储端口契约与内存实现套件"
 - Create: `server/storage/sqlite/connection.js`
 - Create: `server/storage/sqlite/migrations.js`
 - Create: `server/storage/sqlite/lock.js`
+- Create: `server/storage/sqlite/busy.js`
 - Test: `tests/server/sqlite-connection.test.js`
 
 **Interfaces:**
-- Produces: `SERVER_SCHEMA_VERSION`、`openDatabase({ dataDir, migrate, isServer })`、`withTransaction(connection, fn, mode)`、`acquireServerLock(dataDir)`、`releaseLock(lock)`。
+- Produces: `SERVER_SCHEMA_VERSION`、`openDatabase({ dataDir, migrate, isServer })`、`withTransaction(connection, fn, mode)`、`acquireServerLock(dataDir)`、`releaseLock(lock)`、`withBusyRetry(fn)`。
 - `openDatabase` 是异步函数，完成迁移后直接返回 connection：`{ db, dbPath, dataDir, inTransaction }`；所有调用方都写 `await openDatabase({ dataDir })`。
 - `migrate: false` 用于 `doctor` 只读诊断；`isServer: true` 表示调用方已持有 `server.lock`，不得因自身锁而拒绝迁移。
+- 并发写锁（`SQLITE_BUSY`）由 `withBusyRetry` 统一处理：最多重试 3 次，间隔 50/150/350ms 加 0–39ms 抖动；耗尽后抛 `BusyError`（`name === 'BusyError'`，消息“数据库正忙，请稍后重试”），CLI 映射为退出码 5。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1281,6 +1416,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { openDatabase, withTransaction } from '../../server/storage/sqlite/connection.js';
+import { withBusyRetry } from '../../server/storage/sqlite/busy.js';
 import { SERVER_SCHEMA_VERSION } from '../../server/storage/sqlite/schema.js';
 
 test('SQLite 建库、版本、WAL 与事务回滚', async () => {
@@ -1315,6 +1451,29 @@ test('嵌套 withTransaction 加入外层事务', async () => {
     connection.db.close();
     await rm(dataDir, { recursive: true, force: true });
   }
+});
+
+test('SQLITE_BUSY 自动重试后成功', async () => {
+  let calls = 0;
+  const result = await withBusyRetry(() => {
+    calls += 1;
+    if (calls < 3) {
+      const error = new Error('database is locked');
+      error.code = 'SQLITE_BUSY';
+      throw error;
+    }
+    return 'ok';
+  });
+  assert.equal(result, 'ok');
+  assert.equal(calls, 3);
+});
+
+test('重试耗尽后抛出 BusyError', async () => {
+  await assert.rejects(() => withBusyRetry(() => {
+    const error = new Error('database is locked');
+    error.code = 'SQLITE_BUSY';
+    throw error;
+  }), (error) => error.name === 'BusyError' && /数据库正忙/.test(error.message));
 });
 ```
 
@@ -1392,6 +1551,7 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)
 import { backup } from 'node:sqlite';
 import path from 'node:path';
 import { SCHEMA_V1, SERVER_SCHEMA_VERSION } from './schema.js';
+import { withBusyRetry } from './busy.js';
 
 export function readUserVersion(db) {
   return db.prepare('PRAGMA user_version').get().user_version;
@@ -1408,7 +1568,7 @@ export async function migrate(connection) {
       `pre-migration-v${current}-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
     await backup(connection.db, snapshot);
   }
-  connection.db.exec('BEGIN IMMEDIATE');
+  await withBusyRetry(() => connection.db.exec('BEGIN IMMEDIATE'));
   try {
     const version = readUserVersion(connection.db);
     if (version < 1) connection.db.exec(SCHEMA_V1);
@@ -1430,6 +1590,7 @@ import path from 'node:path';
 
 import { migrate, readUserVersion } from './migrations.js';
 import { acquireMigrationLock, isServerRunning } from './lock.js';
+import { withBusyRetry } from './busy.js';
 
 export async function openDatabase({ dataDir, migrate: runMigrations = true, isServer = false }) {
   mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
@@ -1471,11 +1632,11 @@ export async function withTransaction(connection, fn, mode = 'IMMEDIATE') {
       connection.inTransaction -= 1;
     }
   }
-  connection.db.exec(`BEGIN ${mode}`);
+  await withBusyRetry(() => connection.db.exec(`BEGIN ${mode}`));
   connection.inTransaction = 1;
   try {
     const result = await fn();
-    connection.db.exec('COMMIT');
+    await withBusyRetry(() => connection.db.exec('COMMIT'));
     return result;
   } catch (error) {
     connection.db.exec('ROLLBACK');
@@ -1485,6 +1646,8 @@ export async function withTransaction(connection, fn, mode = 'IMMEDIATE') {
   }
 }
 ```
+
+`BEGIN` 与 `COMMIT` 都要走 `withBusyRetry`：`SQLITE_BUSY` 发生在 BEGIN 时事务尚未开始，发生在 COMMIT 时事务仍然有效，两者都可以安全重试。
 
 所有调用方统一写 `const connection = await openDatabase({ dataDir })`，不再提供 `openWorkTodoDatabase` 之类的包装。
 
@@ -1538,16 +1701,48 @@ export function isServerRunning(dataDir) {
 }
 ```
 
-- [ ] **Step 6: 运行测试**
+- [ ] **Step 6: 写 busy.js（SQLITE_BUSY 重试）**
+
+```js
+const BUSY_DELAYS = [50, 150, 350];
+
+export function isBusyError(error) {
+  return error?.code === 'SQLITE_BUSY'
+    || error?.errcode === 5
+    || /SQLITE_BUSY|database is locked/i.test(error?.message ?? '');
+}
+
+export async function withBusyRetry(fn, delays = BUSY_DELAYS) {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await fn();
+    } catch (error) {
+      if (!isBusyError(error) || attempt >= delays.length) {
+        if (isBusyError(error)) {
+          const busy = new Error('数据库正忙，请稍后重试');
+          busy.name = 'BusyError';
+          busy.cause = error;
+          throw busy;
+        }
+        throw error;
+      }
+      const delay = delays[attempt] + Math.floor(Math.random() * 40);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+```
+
+- [ ] **Step 7: 运行测试**
 
 Run: `node --test tests/server/sqlite-connection.test.js`
 Expected: PASS。若 `node:sqlite` 的 `backup` 导入名不同，按 Node 24 实际导出调整（`import { backup } from 'node:sqlite'`）。
 
-- [ ] **Step 7: 提交**
+- [ ] **Step 8: 提交**
 
 ```bash
-git add server/storage/sqlite/schema.js server/storage/sqlite/migrations.js server/storage/sqlite/connection.js server/storage/sqlite/lock.js tests/server/sqlite-connection.test.js
-git commit -m "新增：SQLite 基础设施与迁移锁"
+git add server/storage/sqlite/schema.js server/storage/sqlite/migrations.js server/storage/sqlite/connection.js server/storage/sqlite/lock.js server/storage/sqlite/busy.js tests/server/sqlite-connection.test.js
+git commit -m "新增：SQLite 基础设施、迁移锁与忙等重试"
 ```
 
 ---
@@ -2107,6 +2302,15 @@ test('标签唯一名、删除去关联；模板与设置往返', async () => {
       { id: 'e1', taskId: 'task1', type: 'CREATE', occurredAt: NOW, detail: null },
     );
     assert.equal((await templates.get('r1')).title, '周报');
+    await assert.rejects(
+      () => templates.update({
+        id: 'missing', active: true, title: '周报', scheduledDate: '2026-12-03',
+        recurrence: { frequency: 'daily', interval: 1 }, createdAt: NOW, updatedAt: NOW,
+      }),
+      (error) => error.name === 'ValidationError',
+    );
+    await templates.update({ ...(await templates.get('r1')), title: '日报' });
+    assert.equal((await templates.get('r1')).title, '日报');
 
     const settings = new SqliteSettingsRepository({ connection });
     await settings.saveSettings({ theme: 'dark' });
@@ -2216,6 +2420,7 @@ export class SqliteTagRepository {
 `template-repository.js`：
 
 ```js
+import { ValidationError } from '../../../src/domain/errors.js';
 import { validateRecurringTemplate } from '../../../src/domain/recurring-template.js';
 import { createTaskEvent } from '../../../src/domain/task-event.js';
 import { withTransaction } from './connection.js';
@@ -2256,8 +2461,10 @@ export class SqliteTemplateRepository {
 
   async update(template) {
     validateRecurringTemplate(template);
-    this.#connection.db.prepare('INSERT OR REPLACE INTO recurring_templates (id, active, data) VALUES (?, ?, ?)')
-      .run(template.id, template.active === true ? 1 : 0, JSON.stringify(template));
+    const current = this.#connection.db.prepare('SELECT id FROM recurring_templates WHERE id = ?').get(template.id);
+    if (current === undefined) throw new ValidationError(`模板 ${template.id} 不存在`);
+    this.#connection.db.prepare('UPDATE recurring_templates SET active = ?, data = ? WHERE id = ?')
+      .run(template.active === true ? 1 : 0, JSON.stringify(template), template.id);
     return clone(template);
   }
 
@@ -3107,7 +3314,8 @@ export async function serve({ port = '4317', host = '127.0.0.1', dataDir, open =
       app.instance.server.listen(Number(port), host === 'localhost' ? '127.0.0.1' : host, resolve);
     });
     const actualPort = app.instance.server.address().port;
-    const url = `http://127.0.0.1:${actualPort}/`;
+    const urlHost = host === '::1' ? '[::1]' : '127.0.0.1';
+    const url = `http://${urlHost}:${actualPort}/`;
     process.stdout.write(`WORKTODO_LISTENING ${url}\n`);
     if (open) {
       const command = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
@@ -3165,6 +3373,7 @@ git commit -m "新增：HTTP 仓储指令与服务器装配"
 
 **Files:**
 - Create: `src/data/http-repository.js`
+- Create: `tests/contract/http.test.js`
 - Test: `tests/data/http-repository.test.js`
 
 **Interfaces:**
@@ -3333,16 +3542,60 @@ deleteAndDetach: method('tags', 'deleteAndDetach', ([id, options = {}]) => [id, 
 
 用这些显式覆盖替代 `Object.fromEntries` 中的同名项。
 
-- [ ] **Step 4: 运行测试**
+- [ ] **Step 4: 运行适配器单测**
 
 Run: `node --test tests/data/http-repository.test.js`
 Expected: PASS。
 
-- [ ] **Step 5: 提交**
+- [ ] **Step 5: 用真实服务器跑契约套件**
+
+新建 `tests/contract/http.test.js`。每个用例起独立数据目录与临时端口，用例结束由套件的 `dispose` 关闭服务器并删除目录：
+
+```js
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createServerApp } from '../../server/app.js';
+import { createHttpRepositories } from '../../src/data/http-repository.js';
+import { registerRepositoryContract } from './repository-suite.js';
+
+async function createHttpTestRepositories() {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-http-contract-'));
+  const app = await createServerApp({ dataDir });
+  try {
+    await new Promise((resolve, reject) => {
+      app.instance.server.once('error', reject);
+      app.instance.server.listen(0, '127.0.0.1', resolve);
+    });
+  } catch (error) {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+    throw error;
+  }
+  const port = app.instance.server.address().port;
+  const repositories = createHttpRepositories({
+    baseUrl: `http://127.0.0.1:${port}`,
+    getConfig: async () => ({ token: app.instance.token }),
+  });
+  repositories.dispose = async () => {
+    await app.close();
+    await rm(dataDir, { recursive: true, force: true });
+  };
+  return repositories;
+}
+
+registerRepositoryContract({ label: 'HTTP', createRepositories: createHttpTestRepositories });
+```
+
+Run: `node --test tests/contract/http.test.js`
+Expected: PASS。契约套件失败时修适配器或服务器，不在套件里放宽断言。
+
+- [ ] **Step 6: 提交**
 
 ```bash
-git add src/data/http-repository.js tests/data/http-repository.test.js
-git commit -m "新增：浏览器 HTTP 仓储适配器"
+git add src/data/http-repository.js tests/data/http-repository.test.js tests/contract/http.test.js
+git commit -m "新增：浏览器 HTTP 仓储适配器与契约验证"
 ```
 
 ---
@@ -3481,7 +3734,7 @@ git commit -m "新增：Web 工作台入口与运行时能力"
 - Modify: `package.json`（Task 1 已加脚本）
 
 **Interfaces:**
-- Produces: `webApp` fixture，每个用例独立临时数据目录与端口；测试 `#/today` 快速新增与完成、隐藏路由回退、CSP 无违规。
+- Produces: `webApp` fixture，每个用例独立临时数据目录与端口；测试 `#/today` 快速新增与完成、隐藏路由回退、设置页能力裁剪、严格 CSP 空状态、删除分类/标签后的任务归属与事件。
 
 - [ ] **Step 1: 写配置与 fixture**
 
@@ -3580,6 +3833,84 @@ test('Web 设置页只渲染分类与标签且无脚本错误', async ({ page, w
   await expect(page.locator('#clear-all-data')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
+
+test('空状态插画在严格 CSP 下显示且无 CSP 违规', async ({ page, webApp }) => {
+  const cspViolations = [];
+  page.on('console', (message) => {
+    if (message.text().includes('Content Security Policy')) cspViolations.push(message.text());
+  });
+  await page.goto(`${webApp.url}dashboard/#/today`);
+  await expect(page.locator('.empty-state__art').first()).toBeVisible();
+  expect(cspViolations).toEqual([]);
+});
+
+test('Web 删除分类与标签后任务归属被清空并生成事件', async ({ page, webApp }) => {
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.goto(`${webApp.url}dashboard/#/settings`);
+
+  // 通过公开的 HTTP 指令端点预置分类、标签与任务，避免依赖编辑抽屉的交互细节。
+  await page.evaluate(async () => {
+    const config = await (await fetch('/api/v1/config')).json();
+    const send = async (repo, method, args) => {
+      const response = await fetch('/api/v1/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WorkTodo-Token': config.token },
+        body: JSON.stringify({ repo, method, args }),
+      });
+      const body = await response.json();
+      if (!body.ok) throw new Error(body.error.message);
+      return body.result;
+    };
+    const now = new Date().toISOString();
+    const today = now.slice(0, 10);
+    await send('tasks', 'createCategory', [{ id: 'c-web', name: '网页分类' }]);
+    await send('tags', 'create', [{ id: 't-web', name: '网页标签', createdAt: now, updatedAt: now }]);
+    await send('tasks', 'create', [{
+      id: 'task-web', title: '网页任务', description: '', priority: 'none',
+      categoryId: 'c-web', parentId: null, tagIds: ['t-web'], seriesId: null, occurrenceKey: null,
+      scheduledDate: today, firstScheduledDate: today,
+      startTime: null, dueTime: null, lifecycle: 'todo', revision: 0,
+      createdAt: now, updatedAt: now, completedAt: null, trashedAt: null,
+    }, { id: 'e-web', taskId: 'task-web', type: 'CREATE', occurredAt: now, detail: null }]);
+  });
+
+  await page.reload();
+  await page.locator('[data-category-id="c-web"] [data-category-action="delete"]').click();
+  await page.locator('#delete-category-dialog button[value="confirm"]').click();
+  await expect(page.locator('[data-category-id="c-web"]')).toHaveCount(0);
+
+  await page.locator('[data-tag-delete="t-web"]').click();
+  await page.locator('#confirm-dialog button[value="confirm"]').click();
+  await expect(page.locator('[data-tag-delete="t-web"]')).toHaveCount(0);
+
+  const state = await page.evaluate(async () => {
+    const config = await (await fetch('/api/v1/config')).json();
+    const send = async (repo, method, args) => {
+      const response = await fetch('/api/v1/data', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-WorkTodo-Token': config.token },
+        body: JSON.stringify({ repo, method, args }),
+      });
+      const body = await response.json();
+      if (!body.ok) throw new Error(body.error.message);
+      return body.result;
+    };
+    const task = await send('tasks', 'get', ['task-web']);
+    const events = await send('tasks', 'listEventsByOccurredAt', ['2000-01-01T00:00:00.000Z', '2100-01-01T00:00:00.000Z']);
+    return {
+      categoryId: task.categoryId,
+      tagIds: task.tagIds,
+      lifecycle: task.lifecycle,
+      taskEvents: events.filter((event) => event.taskId === 'task-web').length,
+    };
+  });
+  expect(state.categoryId).toBeNull();
+  expect(state.tagIds).toEqual([]);
+  expect(state.lifecycle).toBe('todo');
+  expect(state.taskEvents).toBeGreaterThanOrEqual(3);
+  expect(pageErrors).toEqual([]);
+});
 ```
 
 - [ ] **Step 3: 运行**
@@ -3614,6 +3945,7 @@ git commit -m "测试：新增 Web 工作台独立 E2E 环境"
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseArgv } from '../../cli/args.js';
+import { runCli, exitCodeFor } from '../../cli/main.js';
 
 test('解析命令、位置参数与布尔/值选项', () => {
   const parsed = parseArgv(['add', '写周报', '--date', 'today', '--json']);
@@ -3626,7 +3958,27 @@ test('解析命令、位置参数与布尔/值选项', () => {
 test('未知选项抛用法错误', () => {
   assert.throws(() => parseArgv(['list', '--nope']), /未知选项/);
 });
+
+test('全局 --help 与 -h 都输出用法且不打开数据库', async () => {
+  for (const argv of [['--help'], ['-h']]) {
+    const stdout = [];
+    const code = await runCli(argv, {
+      stdout: { write: (text) => stdout.push(text) },
+      stderr: { write: () => {} },
+    });
+    assert.equal(code, 0);
+    assert.match(stdout.join(''), /用法：worktodo/);
+  }
+});
+
+test('BusyError 映射为退出码 5', () => {
+  const error = new Error('数据库正忙，请稍后重试');
+  error.name = 'BusyError';
+  assert.equal(exitCodeFor(error), 5);
+});
 ```
+
+`runCli` 与 `exitCodeFor` 都从 `../../cli/main.js` 导入。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -3769,11 +4121,26 @@ import { printError, printResult } from './output.js';
 import { runCommand } from './commands/index.js';
 
 const EXIT = { usage: 2, validation: 3, conflict: 4, internal: 5 };
+const USAGE = '用法：worktodo <add|list|done|start|postpone|trash|show|import|export|serve|doctor> [选项]\n';
+
+export function exitCodeFor(error) {
+  if (error?.name === 'UsageError') return EXIT.usage;
+  if (error?.name === 'ConflictError') return EXIT.conflict;
+  if (['ValidationError', 'TransitionError', 'ConstraintError'].includes(error?.name)) return EXIT.validation;
+  if (error?.name === 'BusyError') return EXIT.internal;
+  return EXIT.internal;
+}
 
 export async function runCli(argv, io = process) {
   if (argv.includes('--version') || argv.includes('-v')) {
     const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
     io.stdout.write(`${packageJson.version}\n`);
+    return 0;
+  }
+  // 全局帮助必须先于 parseArgv：否则 `worktodo --help` 会把 `--help` 当成命令名，
+  // 进而打开数据库并报“命令尚未实现”。
+  if (argv.includes('--help') || argv.includes('-h')) {
+    io.stdout.write(USAGE);
     return 0;
   }
   let parsed;
@@ -3784,7 +4151,7 @@ export async function runCli(argv, io = process) {
     return EXIT.usage;
   }
   if (parsed.options.help || parsed.command === 'help') {
-    io.stdout.write('用法：worktodo <add|list|done|start|postpone|trash|show|import|export|serve|doctor> [选项]\n');
+    io.stdout.write(USAGE);
     return 0;
   }
   let context;
@@ -3798,10 +4165,7 @@ export async function runCli(argv, io = process) {
     return 0;
   } catch (error) {
     printError(error, parsed.options.json === true, io);
-    if (error?.name === 'UsageError') return EXIT.usage;
-    if (error?.name === 'ConflictError') return EXIT.conflict;
-    if (['ValidationError', 'TransitionError', 'ConstraintError'].includes(error?.name)) return EXIT.validation;
-    return EXIT.internal;
+    return exitCodeFor(error);
   } finally {
     context?.close?.();
   }
@@ -3892,7 +4256,57 @@ test('add/list/done 操作同一 SQLite 数据', async () => {
     await rm(dataDir, { recursive: true, force: true });
   }
 });
+
+test('done 完成重复任务时生成下一实例', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-'));
+  const context = await createCliContext({ dataDir });
+  try {
+    const { task } = await context.recurringService.createTemplate({
+      title: '每日站会',
+      scheduledDate: '2026-12-03',
+      recurrence: { frequency: 'daily', interval: 1 },
+    });
+    const { out, io } = capture();
+    assert.equal(await runCli(['done', task.id, '--json', '--data-dir', dataDir], io), 0);
+    const result = JSON.parse(out.stdout);
+    assert.equal(result.task.lifecycle, 'completed');
+    assert.equal(result.nextTaskCreated, true);
+    assert.equal(result.nextTask.scheduledDate, '2026-12-04');
+    assert.equal((await context.repositories.tasks.list()).length, 2);
+  } finally {
+    context.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('done 对含未完成子任务的父任务：默认拒绝，--force 级联完成', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-'));
+  const context = await createCliContext({ dataDir });
+  try {
+    const { task: parent } = await context.taskService.create({
+      title: '上线', scheduledDate: '2026-12-03',
+    });
+    await context.subtaskService.createSubtask(parent.id, { title: '回归' });
+    const { out, io } = capture();
+    assert.equal(await runCli(['done', parent.id, '--json', '--data-dir', dataDir], io), 3);
+    assert.match(out.stderr, /未完成子任务/);
+
+    out.stdout = '';
+    out.stderr = '';
+    assert.equal(await runCli(['done', parent.id, '--json', '--force', '--data-dir', dataDir], io), 0);
+    const result = JSON.parse(out.stdout);
+    assert.equal(result.task.lifecycle, 'completed');
+    assert.equal(result.completedChildren.length, 1);
+    const stored = await context.repositories.tasks.list({ parentId: parent.id });
+    assert.equal(stored[0].lifecycle, 'completed');
+  } finally {
+    context.close();
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
 ```
+
+> 说明：用 `createCliContext` 预置重复模板/子任务，再用 `runCli --data-dir` 执行命令。两个连接同进程、都不持有长事务，WAL 下可同时打开；`runCli` 结束会关闭自己的连接。
 
 - [ ] **Step 2: 运行确认失败**
 
@@ -4124,29 +4538,72 @@ git commit -m "新增：CLI 核心任务命令"
 ```js
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { runCli } from '../../cli/main.js';
+
+const NOW = '2026-12-03T08:00:00.000Z';
+const CATEGORY_ID = '11111111-1111-4111-8111-111111111111';
+const TAG_ID = '22222222-2222-4222-8222-222222222222';
+const TASK_1 = '33333333-3333-4333-8333-333333333333';
+const TASK_2 = '44444444-4444-4444-8444-444444444444';
+const TEMPLATE_ID = '55555555-5555-4555-8555-555555555555';
 
 function capture() {
   const out = { stdout: '', stderr: '' };
   return { out, io: { stdout: { write: (v) => { out.stdout += v; } }, stderr: { write: (v) => { out.stderr += v; } } } };
 }
 
-test('import 扩展备份并 doctor 输出 schema', async () => {
+function task(id, title) {
+  return {
+    id, title, description: '', priority: 'none', categoryId: null, parentId: null,
+    tagIds: [], seriesId: null, occurrenceKey: null,
+    scheduledDate: '2026-12-03', firstScheduledDate: '2026-12-03',
+    startTime: null, dueTime: null, lifecycle: 'todo', revision: 0,
+    createdAt: NOW, updatedAt: NOW, completedAt: null, trashedAt: null,
+  };
+}
+
+test('import 扩展备份后数量一致，旧版 v2 模板可导入并可导出', async () => {
   const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-'));
   try {
     const backup = JSON.stringify({
-      schemaVersion: 2, appVersion: '1.10.0', exportedAt: '2026-12-03T08:00:00.000Z',
-      tasks: [], categories: [], events: [], tags: [], recurringTemplates: [],
+      schemaVersion: 2, appVersion: '1.10.0', exportedAt: NOW,
+      tasks: [task(TASK_1, '写周报'), task(TASK_2, '客户回访')],
+      categories: [{ id: CATEGORY_ID, name: '销售', createdAt: NOW, updatedAt: NOW }],
+      events: [
+        { id: '66666666-6666-4666-8666-666666666666', taskId: TASK_1, type: 'CREATE', occurredAt: NOW, detail: null },
+        { id: '77777777-7777-4777-8777-777777777777', taskId: TASK_2, type: 'CREATE', occurredAt: NOW, detail: null },
+      ],
+      tags: [{ id: TAG_ID, name: '客户', createdAt: NOW, updatedAt: NOW }],
+      // 旧版 v2 模板只有这四个字段，没有 scheduledDate/recurrence。
+      recurringTemplates: [{ id: TEMPLATE_ID, title: '旧模板', active: true, updatedAt: NOW }],
       resources: [], taskResources: [], resourceCopyWarnings: 0, settings: {},
     });
     const file = path.join(dataDir, 'backup.json');
     await writeFile(file, backup);
     const { out, io } = capture();
     assert.equal(await runCli(['import', file, '--replace', '--json', '--data-dir', dataDir], io), 0);
+    const imported = JSON.parse(out.stdout);
+    assert.equal(imported.taskCount, 2);
+    assert.equal(imported.categoryCount, 1);
+    assert.equal(imported.eventCount, 2);
+
+    out.stdout = '';
+    const exportedFile = path.join(dataDir, 'exported.json');
+    assert.equal(await runCli(['export', exportedFile, '--json', '--data-dir', dataDir], io), 0);
+    const exported = JSON.parse(await readFile(exportedFile, 'utf8'));
+    assert.equal(exported.tasks.length, 2);
+    assert.equal(exported.categories.length, 1);
+    assert.equal(exported.tags.length, 1);
+    assert.equal(exported.events.length, 2);
+    assert.equal(exported.recurringTemplates.length, 1);
+    assert.deepEqual(exported.recurringTemplates[0], {
+      id: TEMPLATE_ID, title: '旧模板', active: true, updatedAt: NOW,
+    });
+
     out.stdout = '';
     assert.equal(await runCli(['doctor', '--json', '--data-dir', dataDir], io), 0);
     assert.equal(JSON.parse(out.stdout).schemaVersion, 1);
@@ -4381,6 +4838,17 @@ if (forbidden.length > 0) throw new Error(`服务器包包含禁止条目：${fo
 const outside = [...names].filter((name) => !/^(server|cli|mcp|src)\//.test(name)
   && !['package.json', 'LICENSE', 'README.md'].includes(name));
 if (outside.length > 0) throw new Error(`服务器包包含 allowlist 之外的条目：${outside.join(', ')}`);
+
+const byName = new Map(entries.map((entry) => [entry.name, entry.data.toString('utf8')]));
+const packaged = JSON.parse(byName.get('package.json'));
+if (packaged.version !== manifest.version) {
+  throw new Error(`package.json 版本 ${packaged.version} 与 manifest ${manifest.version} 不一致`);
+}
+if (packaged.bin?.worktodo !== 'cli/main.js') throw new Error('package.json bin.worktodo 必须指向 cli/main.js');
+if (packaged.engines?.node !== '>=24') throw new Error('package.json engines.node 必须是 >=24');
+if (!byName.get('cli/main.js').startsWith('#!/usr/bin/env node')) {
+  throw new Error('cli/main.js 缺少 node shebang');
+}
 console.log(`Server package verified: WorkTodo-Server-v${manifest.version}.zip (${entries.length} files)`);
 ```
 
@@ -4459,9 +4927,25 @@ Expected: 语法、内联样式、覆盖率（行 75%、分支 80%、函数 80%�
 Run: `npm run package && npm run verify:package && npm run package:server && npm run verify:package:server`
 Expected: 全部通过；扩展包不含 `server/`、`cli/`、`mcp/`、`node:sqlite`。
 
-- [ ] **Step 5: 手动验收 P1 九条**
+- [ ] **Step 5: 按 spec §15.2 逐条核对自动化覆盖**
 
-逐条执行 spec §15.2 的 9 条验收；至少实际运行：
+| # | 验收项 | 自动化位置 |
+| --- | --- | --- |
+| 1 | `npm test` 全绿 | `npm test` |
+| 2 | Web「快速新增 → 安排日期 → 完成」 | `tests/e2e-web/core.spec.js`：`快速新增、安排今天并完成` |
+| 3 | CLI 与 Web 同一数据；重复任务生成下一实例；父任务子任务确认 | `tests/cli/cli-task-commands.test.js`：`add/list/done 操作同一 SQLite 数据`、`done 完成重复任务时生成下一实例`、`done 对含未完成子任务的父任务：默认拒绝，--force 级联完成` |
+| 4 | 扩展备份 `--replace` 数量一致；旧版 v2 模板可导入 | `tests/cli/cli-backup-doctor.test.js`：`import 扩展备份后数量一致，旧版 v2 模板可导入并可导出` |
+| 5 | 服务器关闭时 CLI 可读写；运行时导入被拒绝 | `tests/cli/cli-task-commands.test.js`（独立 `--data-dir` 读写）+ `tests/cli/cli-backup-doctor.test.js`：`服务器运行时拒绝导入` |
+| 6 | 并发写同一任务返回 revision 冲突（退出码 4） | `tests/cli/cli-concurrency.test.js` |
+| 7 | Web 删除分类/标签后任务归属与事件一致 | `tests/e2e-web/core.spec.js`：`Web 删除分类与标签后任务归属被清空并生成事件` |
+| 8 | 扩展 zip 不含 `server/`、`cli/`、`mcp/`、`node:sqlite` | `npm run verify:package`（Task 1/20） |
+| 9 | 严格 CSP 下空状态插画正常、无 CSP 违规 | `tests/e2e-web/core.spec.js`：`空状态插画在严格 CSP 下显示且无 CSP 违规` |
+
+任何一条没有对应用例，先在所属任务补测试再继续；不允许只靠手动点击作为唯一证据。
+
+- [ ] **Step 6: 手动补充验收**
+
+在自动化之外，实际启动一次并走完交互闭环：
 
 ```bash
 npm run serve
@@ -4471,18 +4955,18 @@ npm run cli -- list today
 
 并在浏览器打开 `http://127.0.0.1:4317/dashboard/` 完成新增、安排、完成、撤销。
 
-- [ ] **Step 6: 修复失败并重复验证**
+- [ ] **Step 7: 修复失败并重复验证**
 
 任何失败都先补测试再修实现；禁止通过放宽断言、跳过 E2E 或提高 `busy_timeout` 掩盖问题。每轮修复后重新运行 `npm test`。
 
-- [ ] **Step 7: 提交最终修复**
+- [ ] **Step 8: 提交最终修复**
 
 ```bash
 git add -A
 git commit -m "测试：完成多运行时 P1 全量验证"
 ```
 
-- [ ] **Step 8: 合并到 main**
+- [ ] **Step 9: 合并到 main**
 
 先找到 main 所在工作树：
 
@@ -4498,12 +4982,12 @@ git -C "<main-worktree-path>" merge --no-ff feature/multi-runtime-p1
 
 冲突时在 main 工作树解决，运行 `npm test` 后提交合并。
 
-- [ ] **Step 9: 合并后复验**
+- [ ] **Step 10: 合并后复验**
 
 Run: `git -C "<main-worktree-path>" status --short && git -C "<main-worktree-path>" log -1 --oneline`
 Expected: 工作区干净；最新提交为合并提交；`npm test` 在 main 工作树再次通过。
 
-- [ ] **Step 10: 不发布 Release**
+- [ ] **Step 11: 不发布 Release**
 
 P1 合并后不自动打 tag 或创建 GitHub Release；发布按 `AGENTS.md` 的版本与发布流程在独立任务中执行。
 
@@ -4511,10 +4995,11 @@ P1 合并后不自动打 tag 或创建 GitHub Release；发布按 `AGENTS.md` �
 
 ## Self-Review
 
-- **Spec coverage**：P1 前置条件（Task 1-5）、仓储契约（Task 6）、SQLite（Task 7-11）、HTTP（Task 12-14）、Web（Task 15-16）、CLI（Task 17-19）、导入/导出（Task 19）、打包/文档（Task 20）、验收/合并（Task 21）。
+- **Spec coverage**：P1 前置条件（Task 1-5）、仓储契约（Task 6）、SQLite（Task 7-11）、HTTP（Task 12-14）、Web（Task 15-16）、CLI（Task 17-19）、导入/导出（Task 19）、打包/文档（Task 20）、验收/合并（Task 21）；spec §15.2 九条验收的自动化映射见 Task 21 Step 5。
 - **占位符**：计划中所有代码步骤都给出可执行代码或精确 SQL/命令；未使用 TBD/TODO。
-- **类型一致性**：`openDatabase({ dataDir })` 是异步函数并直接返回 connection；`createSqliteRepositories({ connection })`；`createHttpServer({ repositories, version, staticRoot, commandHandler })`；`mountDashboard({ services, runtime })`；`runCli(argv, io)`。
-- **Review Focus 对应测试**：旧模板（Task 10 模板测试 + Task 19 导入）、并发 revision（Task 8/9 + Task 18 `--expect-revision` 与两进程并发测试）、路径穿越（Task 12 + Task 19 目录导出）、HTTP 跨源/超限（Task 12）、隐藏路由（Task 5 + Task 16）。
+- **类型一致性**：`openDatabase({ dataDir })` 是异步函数并直接返回 connection；`createSqliteRepositories({ connection })`；`createHttpServer({ repositories, version, staticRoot, commandHandler })`；`mountDashboard({ services, runtime })`；`runCli(argv, io)`、`exitCodeFor(error)`；`registerRepositoryContract` 的 `createRepositories()` 可返回 `dispose`。
+- **契约实现覆盖**：InMemory（Task 6）、IndexedDB（Task 6，复用抽出的 `IndexedDbFake`）、SQLite（Task 11）、HTTP（Task 14，真实服务器 + 临时端口）四个实现跑同一套 `repository-suite.js`。
+- **Review Focus 对应测试**：旧模板（Task 10 模板测试 + Task 19 导入 + 数量核对）、并发 revision（Task 8/9 + Task 18 `--expect-revision` 与两进程并发测试）、SQLITE_BUSY（Task 7 `withBusyRetry` + Task 17 退出码 5）、路径穿越（Task 12 + Task 19 目录导出）、HTTP 跨源/超限（Task 12）、隐藏路由（Task 5 + Task 16）、Web 删除分类/标签（Task 16）、严格 CSP 空状态（Task 16）。
 
 
 
