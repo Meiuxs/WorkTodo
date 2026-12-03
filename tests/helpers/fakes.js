@@ -233,7 +233,7 @@ export class InMemoryTaskRepository {
     return taskResults(
       [...this.#tasks.values()].filter((task) => task.parentId === parentId),
       criteria,
-      compareByIndex('createdAt'),
+      compareById,
     );
   }
 
@@ -383,7 +383,11 @@ export class InMemoryRecurringTemplateRepository {
 
   async createWithTask(template, task, event) {
     validateRecurringTemplate(template);
-    if (this.#templates.has(template.id)) throw new Error(`重复模板 ${template.id} 已存在`);
+    if (this.#templates.has(template.id)) {
+      const error = new Error(`重复模板 ${template.id} 已存在`);
+      error.name = 'ConstraintError';
+      throw error;
+    }
     if (this.#taskRepository !== null) await this.#taskRepository.create(task, event);
     this.#templates.set(template.id, clone(template));
     return { template: clone(template), task: clone(task) };
@@ -395,7 +399,7 @@ export class InMemoryRecurringTemplateRepository {
   }
 
   async list() {
-    return clone([...this.#templates.values()]);
+    return clone([...this.#templates.values()].sort(compareById));
   }
 
   async update(template) {
@@ -414,17 +418,21 @@ export class InMemoryTagRepository {
   #tags;
   #tasks;
   #events;
+  #taskRepository;
   #nextDeleteAndDetachFailure = null;
 
-  constructor(tags = [], tasks = [], events = []) {
+  constructor(tags = [], { tasks = [], events = [], taskRepository = null } = {}) {
     this.#tags = new Map(tags.map((tag) => [tag.id, prepareTag(tag)]));
     this.#tasks = new Map(tasks.map((task) => [task.id, prepareTask(task)]));
     this.#events = events.map((event) => createTaskEvent(event));
+    this.#taskRepository = taskRepository;
   }
 
   #assertUniqueName(tag, excludedId = null) {
     if ([...this.#tags.values()].some((current) => current.id !== excludedId && current.name === tag.name)) {
-      throw new Error('标签名称已存在');
+      const error = new Error('标签名称已存在');
+      error.name = 'ConstraintError';
+      throw error;
     }
   }
 
@@ -461,7 +469,7 @@ export class InMemoryTagRepository {
   }
 
   async list() {
-    return clone([...this.#tags.values()]);
+    return clone([...this.#tags.values()].sort(compareById));
   }
 
   async update(tag) {
@@ -476,9 +484,32 @@ export class InMemoryTagRepository {
     this.#nextDeleteAndDetachFailure = { error, afterFirstWrite };
   }
 
-  async deleteAndDetach(id, { updatedAt, createEvent }) {
+  async deleteAndDetach(id, options) {
+    if (this.#taskRepository !== null) {
+      if (!this.#tags.has(id)) throw new ValidationError(`标签 ${id} 不存在`);
+      if (typeof options?.createEvent !== 'function') throw new ValidationError('删除标签需要事件创建函数');
+      const snapshot = await this.#taskRepository.exportAll();
+      try {
+        const affected = (await this.#taskRepository.list())
+          .filter((task) => task.tagIds.includes(id));
+        for (const current of affected) {
+          const task = prepareTask({
+            ...current,
+            tagIds: current.tagIds.filter((tagId) => tagId !== id),
+            updatedAt: options.updatedAt,
+            revision: current.revision + 1,
+          });
+          await this.#taskRepository.update(task, current.revision, prepareEvent(task.id, options.createEvent(task)));
+        }
+        this.#tags.delete(id);
+        return;
+      } catch (error) {
+        await this.#taskRepository.replaceAll(snapshot);
+        throw error;
+      }
+    }
     if (!this.#tags.has(id)) throw new ValidationError(`标签 ${id} 不存在`);
-    if (typeof createEvent !== 'function') {
+    if (typeof options?.createEvent !== 'function') {
       throw new ValidationError('删除标签需要事件创建函数');
     }
     const snapshot = {
@@ -486,7 +517,6 @@ export class InMemoryTagRepository {
       tasks: new Map([...this.#tasks].map(([taskId, task]) => [taskId, clone(task)])),
       events: clone(this.#events),
     };
-
     try {
       const affected = [...this.#tasks.values()]
         .filter((task) => task.tagIds.includes(id))
@@ -494,12 +524,11 @@ export class InMemoryTagRepository {
           const task = prepareTask({
             ...current,
             tagIds: current.tagIds.filter((tagId) => tagId !== id),
-            updatedAt,
+            updatedAt: options.updatedAt,
             revision: current.revision + 1,
           });
-          return { task, event: prepareEvent(task.id, createEvent(task)) };
+          return { task, event: prepareEvent(task.id, options.createEvent(task)) };
         });
-
       for (const item of affected) {
         this.#tasks.set(item.task.id, item.task);
         this.#addEvent(item.event);
@@ -533,6 +562,114 @@ export class InMemoryTagRepository {
       tasks: [...this.#tasks.values()],
       events: this.#events,
     });
+  }
+}
+
+export class InMemoryResourceRepository {
+  #resources = new Map();
+  #relations = new Map();
+
+  #relationKey(taskId, resourceId) { return `${taskId}:${resourceId}`; }
+
+  #metadata(resource) {
+    const copy = clone(resource);
+    copy.blob = null;
+    copy.copyIncluded = resource.storageMode === 'copy' ? false : null;
+    return copy;
+  }
+
+  async create(resource) {
+    if (this.#resources.has(resource.id)) {
+      const error = new Error(`资料 ${resource.id} 已存在`);
+      error.name = 'ConstraintError';
+      throw error;
+    }
+    this.#resources.set(resource.id, clone(resource));
+    return clone(resource);
+  }
+
+  async get(id, { includeBlob = false } = {}) {
+    const resource = this.#resources.get(id);
+    if (resource === undefined) return undefined;
+    if (!includeBlob) return clone(this.#metadata(resource));
+    return clone(resource);
+  }
+
+  async update(resource, expectedRevision = resource.revision - 1) {
+    const current = this.#resources.get(resource.id);
+    if (current === undefined) throw new ValidationError(`资料 ${resource.id} 不存在`);
+    if (current.revision !== expectedRevision) throw new ConflictError(resource.id);
+    this.#resources.set(resource.id, clone(resource));
+    return clone(resource);
+  }
+
+  async list({ type = null, text = null, unattachedOnly = false } = {}) {
+    const attached = new Set([...this.#relations.values()].map((item) => item.resourceId));
+    const normalized = typeof text === 'string' ? text.trim().toLowerCase() : '';
+    return [...this.#resources.values()]
+      .filter((resource) => type === null || resource.type === type)
+      .filter((resource) => !unattachedOnly || !attached.has(resource.id))
+      .filter((resource) => normalized.length === 0 || [
+        resource.title, resource.note, resource.url, resource.fileName, resource.content,
+      ].filter(Boolean).some((value) => value.toLowerCase().includes(normalized)))
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || compareById(left, right))
+      .map((resource) => clone(this.#metadata(resource)));
+  }
+
+  async attachTask(taskId, resourceId) {
+    if (!this.#resources.has(resourceId)) throw new ValidationError(`资料 ${resourceId} 不存在`);
+    const key = this.#relationKey(taskId, resourceId);
+    if (!this.#relations.has(key)) {
+      const position = [...this.#relations.values()].filter((item) => item.taskId === taskId).length;
+      this.#relations.set(key, { taskId, resourceId, position, createdAt: new Date().toISOString() });
+    }
+  }
+
+  async detachTask(taskId, resourceId) {
+    this.#relations.delete(this.#relationKey(taskId, resourceId));
+  }
+
+  async listForTask(taskId) {
+    return [...this.#relations.values()]
+      .filter((item) => item.taskId === taskId)
+      .sort((left, right) => left.position - right.position || compareText(left.resourceId, right.resourceId))
+      .map((item) => this.#resources.get(item.resourceId))
+      .filter(Boolean)
+      .map((resource) => clone(this.#metadata(resource)));
+  }
+
+  async listTaskIds(resourceId) {
+    return [...this.#relations.values()]
+      .filter((item) => item.resourceId === resourceId)
+      .sort((left, right) => left.position - right.position || compareText(left.taskId, right.taskId))
+      .map((item) => item.taskId);
+  }
+
+  async delete(id) {
+    if (!this.#resources.has(id)) throw new ValidationError(`资料 ${id} 不存在`);
+    this.#resources.delete(id);
+    for (const [key, relation] of this.#relations) {
+      if (relation.resourceId === id) this.#relations.delete(key);
+    }
+  }
+
+  async exportAll({ includeBlobs = false } = {}) {
+    return clone({
+      resources: [...this.#resources.values()]
+        .sort(compareById)
+        .map((resource) => (includeBlobs ? resource : this.#metadata(resource))),
+      taskResources: [...this.#relations.values()].sort((left, right) => (
+        compareText(left.taskId, right.taskId) || compareText(left.resourceId, right.resourceId)
+      )),
+    });
+  }
+
+  async replaceAll(snapshot) {
+    this.#resources = new Map((snapshot.resources ?? []).map((resource) => [resource.id, clone(resource)]));
+    this.#relations = new Map((snapshot.taskResources ?? []).map((relation) => [
+      this.#relationKey(relation.taskId, relation.resourceId),
+      clone(relation),
+    ]));
   }
 }
 
