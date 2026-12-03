@@ -2,6 +2,8 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readZipEntries } from './zip.mjs';
+
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDirectory, '..');
 const manifest = JSON.parse(await readFile(path.join(repoRoot, 'manifest.json'), 'utf8'));
@@ -11,42 +13,6 @@ if (packageJson.version !== manifest.version) {
 }
 const archivePath = path.join(repoRoot, 'dist', `WorkTodo-v${manifest.version}.zip`);
 const archive = await readFile(archivePath);
-
-function findEndOfCentralDirectory(buffer) {
-  const minimumOffset = Math.max(0, buffer.length - 65_557);
-  for (let offset = buffer.length - 22; offset >= minimumOffset; offset -= 1) {
-    if (buffer.readUInt32LE(offset) === 0x06054b50) return offset;
-  }
-  throw new Error('ZIP central directory record not found.');
-}
-
-function readZipEntries(buffer) {
-  const endOffset = findEndOfCentralDirectory(buffer);
-  const entryCount = buffer.readUInt16LE(endOffset + 10);
-  const centralSize = buffer.readUInt32LE(endOffset + 12);
-  const centralOffset = buffer.readUInt32LE(endOffset + 16);
-  const entries = [];
-  let offset = centralOffset;
-
-  for (let index = 0; index < entryCount; index += 1) {
-    if (buffer.readUInt32LE(offset) !== 0x02014b50) {
-      throw new Error(`Invalid ZIP central directory entry at offset ${offset}.`);
-    }
-    const nameLength = buffer.readUInt16LE(offset + 28);
-    const extraLength = buffer.readUInt16LE(offset + 30);
-    const commentLength = buffer.readUInt16LE(offset + 32);
-    const compressedSize = buffer.readUInt32LE(offset + 20);
-    const uncompressedSize = buffer.readUInt32LE(offset + 24);
-    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
-    entries.push({ name, compressedSize, uncompressedSize });
-    offset += 46 + nameLength + extraLength + commentLength;
-  }
-
-  if (offset - centralOffset !== centralSize) {
-    throw new Error('ZIP central directory size does not match its entries.');
-  }
-  return entries;
-}
 
 if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) {
   throw new Error(`Invalid manifest version: ${manifest.version}`);
