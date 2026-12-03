@@ -49,8 +49,12 @@ export class SqliteTaskRepository {
         throw asConstraintError(error, `任务 ${task.id} 已存在`);
       }
       const eventRow = eventToRow(eventToSave);
-      this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
-        .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
+      try {
+        this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
+          .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
+      } catch (error) {
+        throw asConstraintError(error, `事件 ${eventToSave.id} 已存在`);
+      }
       this.#replaceSearch(task);
       return clone(task);
     });
@@ -92,15 +96,23 @@ export class SqliteTaskRepository {
       const next = { ...task, revision: expectedRevision + 1 };
       validateTask(next);
       const row = taskToRow(next);
-      this.#connection.db.prepare(`UPDATE tasks SET data=?, tagIds=?, scheduledDate=?, lifecycle=?,
-        completedAt=?, createdAt=?, categoryId=?, trashedAt=?, parentId=?, seriesId=?, occurrenceKey=?
-        WHERE id=?`).run(
-        row.data, row.tagIds, row.scheduledDate, row.lifecycle, row.completedAt, row.createdAt,
-        row.categoryId, row.trashedAt, row.parentId, row.seriesId, row.occurrenceKey, row.id,
-      );
+      try {
+        this.#connection.db.prepare(`UPDATE tasks SET data=?, tagIds=?, scheduledDate=?, lifecycle=?,
+          completedAt=?, createdAt=?, categoryId=?, trashedAt=?, parentId=?, seriesId=?, occurrenceKey=?
+          WHERE id=?`).run(
+          row.data, row.tagIds, row.scheduledDate, row.lifecycle, row.completedAt, row.createdAt,
+          row.categoryId, row.trashedAt, row.parentId, row.seriesId, row.occurrenceKey, row.id,
+        );
+      } catch (error) {
+        throw asConstraintError(error, `任务 ${next.id} 的 occurrenceKey 已被占用`);
+      }
       const eventRow = eventToRow(eventToSave);
-      this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
-        .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
+      try {
+        this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
+          .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
+      } catch (error) {
+        throw asConstraintError(error, `事件 ${eventToSave.id} 已存在`);
+      }
       this.#replaceSearch(next);
       return clone(next);
     });

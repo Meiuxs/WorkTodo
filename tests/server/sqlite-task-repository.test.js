@@ -135,6 +135,73 @@ test('SQLite 创建与更新校验事件归属和字段，失败时不写入任�
   assert.equal(JSON.parse(event.data).taskId, 't1');
 }));
 
+test('SQLite create 事件 id 冲突归一化为 ConstraintError 并回滚', () => withRepository(async ({ repo, connection }) => {
+  await seed(repo, [[makeTask('t1')]]);
+
+  await assert.rejects(
+    () => repo.create(makeTask('t2'), EVENT('e-t1', 't2')),
+    (error) => error.name === 'ConstraintError' && /e-t1/.test(error.message),
+  );
+  assert.equal(await repo.get('t2'), undefined);
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count, 1);
+  assert.equal(
+    connection.db.prepare("SELECT COUNT(*) AS count FROM search_grams WHERE task_id = 't2'").get().count,
+    0,
+  );
+}));
+
+test('SQLite update 唯一冲突归一化为 ConstraintError 并回滚', () => withRepository(async ({ repo, connection }) => {
+  const t1 = makeTask('t1', { occurrenceKey: 'key-1' });
+  const t2 = makeTask('t2', { occurrenceKey: 'key-2' });
+  await seed(repo, [[t1], [t2]]);
+  const eventsBefore = connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count;
+
+  // 更新为已被占用的 occurrenceKey：唯一索引冲突，整行保持不变。
+  await assert.rejects(
+    () => repo.update({ ...t1, occurrenceKey: 'key-2' }, 0, EVENT('e-occ-conflict', 't1', 'EDIT')),
+    (error) => error.name === 'ConstraintError' && /occurrenceKey/.test(error.message),
+  );
+  const afterOccurrenceConflict = await repo.get('t1');
+  assert.equal(afterOccurrenceConflict.occurrenceKey, 'key-1');
+  assert.equal(afterOccurrenceConflict.revision, 0);
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count, eventsBefore);
+
+  // 事件 id 冲突：UPDATE 已执行，但事务必须把任务更新一起回滚。
+  await assert.rejects(
+    () => repo.update({ ...t1, title: '改名' }, 0, EVENT('e-t1', 't1', 'EDIT')),
+    (error) => error.name === 'ConstraintError' && /e-t1/.test(error.message),
+  );
+  const unchanged = await repo.get('t1');
+  assert.equal(unchanged.title, 't1');
+  assert.equal(unchanged.revision, 0);
+  assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM events').get().count, eventsBefore);
+
+  // 合法更新仍然可用。
+  const updated = await repo.update({ ...t1, title: '合法改名' }, 0, EVENT('e-valid', 't1', 'EDIT'));
+  assert.equal(updated.revision, 1);
+}));
+
+test('SQLite createIfOccurrenceAbsent 唯一约束后回查返回已有任务', () => withRepository(async ({ repo }) => {
+  await seed(repo, [[makeTask('occ1', { occurrenceKey: 'series:1' })]]);
+
+  // 模拟预查询与写入之间的竞争：第一次查询返回 undefined，
+  // 随后写入触发 occurrenceKey 唯一约束，catch 中的回查命中已有任务。
+  const original = repo.findByOccurrenceKey.bind(repo);
+  let lookups = 0;
+  repo.findByOccurrenceKey = async (key) => {
+    lookups += 1;
+    if (lookups === 1) return undefined;
+    return original(key);
+  };
+
+  const racing = makeTask('occ2', { occurrenceKey: 'series:1' });
+  const result = await repo.createIfOccurrenceAbsent(racing, EVENT('e-occ2', 'occ2'));
+  assert.equal(lookups, 2);
+  assert.equal(result.created, false);
+  assert.equal(result.task.id, 'occ1');
+  assert.equal(await repo.get('occ2'), undefined);
+}));
+
 test('SQLite list 按 id 排序并支持条件过滤', () => withRepository(async ({ repo }) => {
   await seed(repo, [
     [makeTask('z')],
