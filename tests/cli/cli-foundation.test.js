@@ -77,6 +77,28 @@ test('parseArgv 在值选项缺少值时抛用法错误', () => {
   );
 });
 
+test('parseArgv 在值选项后紧跟选项 token 时视为缺少值', () => {
+  assert.throws(
+    () => parseArgv(['list', '--data-dir', '--json']),
+    (error) => error instanceof UsageError && /--data-dir 需要值/.test(error.message),
+  );
+  assert.throws(
+    () => parseArgv(['add', '--date', '--json']),
+    (error) => error instanceof UsageError && /--date 需要值/.test(error.message),
+  );
+});
+
+test('parseArgv 拒绝以选项开头的命令', () => {
+  assert.throws(
+    () => parseArgv(['--json', 'list']),
+    (error) => error instanceof UsageError && /全局选项必须写在命令之后/.test(error.message),
+  );
+  assert.throws(
+    () => parseArgv(['-x', 'list']),
+    (error) => error instanceof UsageError && /全局选项必须写在命令之后/.test(error.message),
+  );
+});
+
 test('parseArgv 默认命令为 help', () => {
   const parsed = parseArgv([]);
   assert.equal(parsed.command, 'help');
@@ -117,6 +139,45 @@ test('未知选项退出 2、错误写 stderr 且不创建数据目录', async (
   assert.equal(code, 2);
   assert.equal(io.out(), '');
   assert.match(io.err(), /未知选项/);
+  assert.equal(existsSync(target), false);
+});
+
+test('值选项后紧跟选项 token 时退出 2 且不创建数据目录', async (t) => {
+  const parent = await makeTmpDir(t);
+  const target = path.join(parent, 'never-created');
+  const io = captureIo();
+  const code = await runCli(['list', '--data-dir', target, '--date', '--json'], io);
+  assert.equal(code, 2);
+  assert.equal(io.out(), '');
+  const payload = JSON.parse(io.err());
+  assert.equal(payload.ok, false);
+  assert.equal(payload.error.name, 'UsageError');
+  assert.match(payload.error.message, /选项 --date 需要值/);
+  assert.equal(existsSync(target), false);
+});
+
+test('命令前的全局选项退出 2、不创建数据目录且按 --json 输出', async (t) => {
+  const parent = await makeTmpDir(t);
+  const target = path.join(parent, 'never-created');
+  const io = captureIo();
+  const code = await runCli(['--json', 'list', '--data-dir', target], io);
+  assert.equal(code, 2);
+  assert.equal(io.out(), '');
+  const payload = JSON.parse(io.err());
+  assert.equal(payload.ok, false);
+  assert.equal(payload.error.name, 'UsageError');
+  assert.match(payload.error.message, /全局选项必须写在命令之后/);
+  assert.equal(existsSync(target), false);
+});
+
+test('命令前的未知短选项退出 2 且不创建数据目录', async (t) => {
+  const parent = await makeTmpDir(t);
+  const target = path.join(parent, 'never-created');
+  const io = captureIo();
+  const code = await runCli(['-x', 'list', '--data-dir', target], io);
+  assert.equal(code, 2);
+  assert.equal(io.out(), '');
+  assert.match(io.err(), /未知命令或选项：-x/);
   assert.equal(existsSync(target), false);
 });
 
@@ -204,6 +265,13 @@ test('createCliContext 在指定目录打开数据库并提供可用的仓储与
     context.close();
   }
   assert.equal(existsSync(path.join(dataDir, 'worktodo.db')), true);
+});
+
+test('createCliContext 的 close() 可重复调用', async (t) => {
+  const dataDir = await makeTmpDir(t);
+  const context = await createCliContext({ dataDir });
+  context.close();
+  assert.doesNotThrow(() => context.close());
 });
 
 test('defaultDataDir 返回非空绝对路径', () => {

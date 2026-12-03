@@ -33,6 +33,7 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
     subtaskService,
     generateId,
   });
+  let closed = false;
   return {
     dataDir,
     connection,
@@ -48,6 +49,12 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
       appVersion: '1.10.0',
     }),
     withTransaction: (fn, mode) => withTransaction(connection, fn, mode),
-    close: () => connection.db.close(),
+    // DatabaseSync.close() 重复调用会抛 ERR_INVALID_STATE；Task 18 的命令
+    // 可能提前关闭，runCli 的 finally 不能因此掩盖真实退出码。
+    close: () => {
+      if (closed) return;
+      closed = true;
+      connection.db.close();
+    },
   };
 }

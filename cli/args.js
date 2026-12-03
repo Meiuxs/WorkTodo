@@ -11,6 +11,10 @@ export class UsageError extends Error {
 
 export function parseArgv(argv) {
   const [command = 'help', ...rest] = argv;
+  // 全局选项必须写在命令之后；否则会被当成命令名并打开数据库。
+  if (command.startsWith('-')) {
+    throw new UsageError(`未知命令或选项：${command}（全局选项必须写在命令之后）`);
+  }
   const positionals = [];
   const options = {};
   for (let index = 0; index < rest.length; index += 1) {
@@ -32,8 +36,12 @@ export function parseArgv(argv) {
       continue;
     }
     if (!VALUE_OPTIONS.has(name)) throw new UsageError(`未知选项：--${name}`);
-    const value = inlineValue ?? rest[++index];
+    const hasInlineValue = inlineValue !== undefined;
+    const value = hasInlineValue ? inlineValue : rest[++index];
     if (value === undefined) throw new UsageError(`选项 --${name} 需要值`);
+    // 值选项后面紧跟另一个选项 token 时视为缺少值，避免把 `--json` 当成
+    // 数据目录或日期，甚至创建出名字是 `--json` 的目录。
+    if (!hasInlineValue && value.startsWith('-')) throw new UsageError(`选项 --${name} 需要值`);
     options[name] = value;
   }
   return { command, positionals, options };
