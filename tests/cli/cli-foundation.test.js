@@ -181,14 +181,16 @@ test('命令前的未知短选项退出 2 且不创建数据目录', async (t) =
   assert.equal(existsSync(target), false);
 });
 
-test('尚未实现的命令退出 2，只在指定 --data-dir 中创建数据库', async (t) => {
+// frobnicate 永远不会被注册为真实命令，避免后续任务实现 import/export 等命令后
+// 这组“未知命令”fixture 再次失效。
+test('未知命令退出 2，只在指定 --data-dir 中创建数据库', async (t) => {
   const parent = await makeTmpDir(t);
   const dataDir = path.join(parent, 'db');
   const io = captureIo();
-  const code = await runCli(['import', '--data-dir', dataDir], io);
+  const code = await runCli(['frobnicate', '--data-dir', dataDir], io);
   assert.equal(code, 2);
   assert.equal(io.out(), '');
-  assert.match(io.err(), /未知命令：import/);
+  assert.match(io.err(), /未知命令：frobnicate/);
   assert.equal(existsSync(path.join(dataDir, 'worktodo.db')), true);
   assert.equal(existsSync(path.join(dataDir, 'backups')), true);
 });
@@ -211,13 +213,13 @@ test('--json 时命令执行错误也输出 JSON 错误结构', async (t) => {
   const parent = await makeTmpDir(t);
   const dataDir = path.join(parent, 'db');
   const io = captureIo();
-  const code = await runCli(['import', '--data-dir', dataDir, '--json'], io);
+  const code = await runCli(['frobnicate', '--data-dir', dataDir, '--json'], io);
   assert.equal(code, 2);
   assert.equal(io.out(), '');
   const payload = JSON.parse(io.err());
   assert.equal(payload.ok, false);
   assert.equal(payload.error.name, 'UsageError');
-  assert.match(payload.error.message, /未知命令：import/);
+  assert.match(payload.error.message, /未知命令：frobnicate/);
   assert.equal(existsSync(path.join(dataDir, 'worktodo.db')), true);
 });
 
@@ -225,9 +227,9 @@ test('--json=false 时命令执行错误仍输出纯文本', async (t) => {
   const parent = await makeTmpDir(t);
   const dataDir = path.join(parent, 'db');
   const io = captureIo();
-  const code = await runCli(['import', '--data-dir', dataDir, '--json=false'], io);
+  const code = await runCli(['frobnicate', '--data-dir', dataDir, '--json=false'], io);
   assert.equal(code, 2);
-  assert.match(io.err(), /未知命令：import/);
+  assert.match(io.err(), /未知命令：frobnicate/);
   assert.throws(() => JSON.parse(io.err()));
 });
 
