@@ -212,11 +212,11 @@ test('任务行支持快捷日期和优先级操作', async ({ extension }) => {
   const refreshedRow = dashboard.locator('[data-task-id]').filter({ hasText: '快捷操作任务' });
   await expect(refreshedRow).toBeVisible();
   // 优先级不再进菜单：行内按 P 沿“无→低”循环，结果由 Toast 反馈。
-  await refreshedRow.getByRole('button', { name: '快捷操作任务' }).focus();
+  await refreshedRow.getByRole('button', { name: '快捷操作任务', exact: true }).focus();
   await dashboard.keyboard.press('p');
   await expect(dashboard.getByText('已设为低优先级')).toBeVisible();
   await expect(dashboard.locator('[data-task-id]').filter({ hasText: '快捷操作任务' })).toContainText('低优先级');
-  await expect(dashboard.getByRole('button', { name: '快捷操作任务' })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '快捷操作任务', exact: true })).toBeVisible();
 });
 
 test('移入回收站不再叠加确认框，撤销窗口可把任务取回', async ({ extension }) => {

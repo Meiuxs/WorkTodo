@@ -400,7 +400,11 @@ export class BackupService {
   async previewImport(text) {
     const backup = this.validateBackup(text);
     const current = await this.#repository.exportAll();
-    const conflicts = allConflicts(current, backup);
+    // 冲突检测必须同时看到资料集合；只导出任务仓储会让 resources 分支永远为空。
+    const currentResources = this.#resourceRepository?.exportAll
+      ? await this.#resourceRepository.exportAll()
+      : { resources: [], taskResources: [] };
+    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
     return importResult(backup, conflicts);
   }
 
@@ -422,7 +426,7 @@ export class BackupService {
   async clearAllData() {
     const recovery = await this.#repository.exportAll();
     const resourceRecovery = this.#resourceRepository?.exportAll
-      ? await this.#resourceRepository.exportAll()
+      ? await this.#resourceRepository.exportAll({ includeBlobs: true })
       : null;
     const emptySnapshot = {
       tasks: [],
@@ -453,7 +457,7 @@ export class BackupService {
       ? await this.#resourceRepository.exportAll({ includeBlobs: true })
       : { resources: [], taskResources: [] };
     const previousMetadata = await this.#settingsRepository.getMetadata();
-    const conflicts = allConflicts(current, backup);
+    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
     const snapshot = {
       tasks: mergeById(current.tasks, backup.tasks, 'updatedAt'),
       categories: mergeById(current.categories, backup.categories, 'updatedAt'),

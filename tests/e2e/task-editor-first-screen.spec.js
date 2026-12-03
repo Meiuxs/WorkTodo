@@ -4,7 +4,7 @@ async function createTodayTask(dashboard, title) {
   await dashboard.getByLabel('记录一个新事项').fill(title);
   await dashboard.locator('#quick-add-date').selectOption('today');
   await dashboard.getByRole('button', { name: '记录', exact: true }).click();
-  await expect(dashboard.getByRole('button', { name: title })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: title, exact: true })).toBeVisible();
 }
 
 /* 测试库每次都是干净的，零分类时 categoryId 下拉置灰并展示行内空提示，
@@ -110,7 +110,7 @@ test('零分类时下拉置灰并给出空提示，创建分类后重新打开�
 test('已有任务详情分层清楚，资料、子任务和时间仍保持低频折叠', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '已有任务');
-  await dashboard.getByRole('button', { name: '已有任务' }).click();
+  await dashboard.getByRole('button', { name: '已有任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   await expect(editor.getByLabel('任务名称')).toHaveValue('已有任务');
@@ -131,7 +131,7 @@ test('已有任务详情分层清楚，资料、子任务和时间仍保持低�
 test('标签入口可键盘展开，展开后内部控件可聚焦', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '键盘任务');
-  await dashboard.getByRole('button', { name: '键盘任务' }).click();
+  await dashboard.getByRole('button', { name: '键盘任务', exact: true }).click();
 
   const group = dashboard.locator('#task-editor [data-editor-group="tags"]');
   const toggle = group.locator('[data-toggle-tags]');
@@ -151,7 +151,7 @@ test('标签入口可键盘展开，展开后内部控件可聚焦', async ({ ex
 test('首屏优先展示标题、描述和计划字段', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '首屏高度任务');
-  await dashboard.getByRole('button', { name: '首屏高度任务' }).click();
+  await dashboard.getByRole('button', { name: '首屏高度任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   await expect(editor.getByLabel('任务名称')).toBeVisible();
@@ -163,7 +163,7 @@ test('首屏优先展示标题、描述和计划字段', async ({ extension }) =
 test('任务抽屉的计划控件使用统一网格与间距', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '控件统一任务');
-  await dashboard.getByRole('button', { name: '控件统一任务' }).click();
+  await dashboard.getByRole('button', { name: '控件统一任务', exact: true }).click();
 
   const styles = await dashboard.locator('#task-editor').evaluate((node) => {
     const grid = node.querySelector('.field-grid');
@@ -185,7 +185,7 @@ test('任务抽屉的计划控件使用统一网格与间距', async ({ extensio
 test('关闭抽屉后重新打开，次级区仍全部收起', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '收起状态任务');
-  await dashboard.getByRole('button', { name: '收起状态任务' }).click();
+  await dashboard.getByRole('button', { name: '收起状态任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const group = await openEditorGroup(dashboard, 'tags');
@@ -194,7 +194,7 @@ test('关闭抽屉后重新打开，次级区仍全部收起', async ({ extensio
   await editor.getByRole('button', { name: '关闭', exact: true }).click();
   await expect(editor).toBeHidden();
 
-  await dashboard.getByRole('button', { name: '收起状态任务' }).click();
+  await dashboard.getByRole('button', { name: '收起状态任务', exact: true }).click();
   await expect(editor).toBeVisible();
   await expect(editor.locator('.editor-group[open]')).toHaveCount(0);
   await expect(editor.locator('[data-tag-panel]')).toBeHidden();
@@ -203,7 +203,7 @@ test('关闭抽屉后重新打开，次级区仍全部收起', async ({ extensio
 test('分区标题已删除且只保留一套折叠词汇', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '词汇任务');
-  await dashboard.getByRole('button', { name: '词汇任务' }).click();
+  await dashboard.getByRole('button', { name: '词汇任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   await expect(editor.locator('.drawer-section-label')).toHaveCount(0);
@@ -215,7 +215,7 @@ test('分区标题已删除且只保留一套折叠词汇', async ({ extension }
 test('入口行摘要随编辑实时更新', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '摘要任务');
-  await dashboard.getByRole('button', { name: '摘要任务' }).click();
+  await dashboard.getByRole('button', { name: '摘要任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const value = (name) => editor.locator(`[data-group-value="${name}"]`);
@@ -245,7 +245,7 @@ test('切换分类与勾选标签后摘要立即更新', async ({ extension }) =
   const dashboard = await openDashboard(extension);
   await createList(dashboard, '工作');
   await createTodayTask(dashboard, '分类摘要任务');
-  await dashboard.getByRole('button', { name: '分类摘要任务' }).click();
+  await dashboard.getByRole('button', { name: '分类摘要任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const categoryGroup = dashboard.locator('#task-editor [data-editor-group="category"]');
@@ -262,7 +262,7 @@ test('切换分类与勾选标签后摘要立即更新', async ({ extension }) =
 test('星标开关切换字形与可访问名，并能被键盘操作', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '星标任务');
-  await dashboard.getByRole('button', { name: '星标任务' }).click();
+  await dashboard.getByRole('button', { name: '星标任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const toggle = editor.locator('[data-star-toggle]');
@@ -281,7 +281,7 @@ test('星标开关切换字形与可访问名，并能被键盘操作', async ({
 
   await expect(editor.locator('[data-editor-save-state]')).toHaveText('已保存', { timeout: 3000 });
   await dashboard.keyboard.press('Escape');
-  await dashboard.getByRole('button', { name: '星标任务' }).click();
+  await dashboard.getByRole('button', { name: '星标任务', exact: true }).click();
   await expect(editor.locator('input[name="starred"]')).toBeChecked();
   await expect(editor.locator('[data-star-glyph]')).toHaveText('★');
 });
@@ -290,7 +290,7 @@ test('并发冲突时冲突面板可见且焦点落在载入最新版本', async
   const first = await openDashboard(extension);
   await createTodayTask(first, '冲突焦点任务');
   const second = await openDashboard(extension);
-  const secondTitle = second.getByRole('button', { name: '冲突焦点任务' });
+  const secondTitle = second.getByRole('button', { name: '冲突焦点任务', exact: true });
   await expect(secondTitle).toBeVisible();
 
   await secondTitle.click();
@@ -298,6 +298,9 @@ test('并发冲突时冲突面板可见且焦点落在载入最新版本', async
   await blockEditorAutosave(second);
   await dialog.getByLabel('任务名称').fill('本地修改');
   await first.getByRole('checkbox', { name: '完成任务' }).first().click();
+  // Toast 在服务 resolve 后显示，作为"完成已提交到 IndexedDB"的同步点。
+  // 否则 releaseEditorAutosave 可能先释放被阻塞的保存，冲突面板不会出现。
+  await expect(first.getByText('已完成任务')).toBeVisible();
   await releaseEditorAutosave(second);
 
   const reload = dialog.getByRole('button', { name: '载入最新版本' });
@@ -316,7 +319,7 @@ test('深色主题下入口行细线可见且摘要用弱化色', async ({ exten
   // initialize() 会调用 applyTheme 覆写 data-theme，等初始化完成再切换。
   await expect(dashboard.locator('.app')).toBeVisible();
   await dashboard.evaluate(() => document.documentElement.setAttribute('data-theme', 'dark'));
-  await dashboard.getByRole('button', { name: '深色抽屉任务' }).click();
+  await dashboard.getByRole('button', { name: '深色抽屉任务', exact: true }).click();
 
   const style = await dashboard.evaluate(() => ({
     border: getComputedStyle(document.querySelector('#task-editor .editor-group')).borderBottomColor,
@@ -331,7 +334,7 @@ test('超长任务标题不会把入口行挤出首屏', async ({ extension }) =
   // 200 字的标题是字段上限，也是头部最容易失控的输入。
   const longTitle = '这是一个很长的任务标题'.repeat(12);
   await createTodayTask(dashboard, longTitle);
-  await dashboard.getByRole('button', { name: longTitle }).click();
+  await dashboard.getByRole('button', { name: longTitle, exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const measured = await editor.evaluate((node) => {
@@ -354,7 +357,7 @@ test('超长任务标题不会把入口行挤出首屏', async ({ extension }) =
 test('次级区的空提示与主操作共用同一左边界，且说明排在动作之前', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '对齐任务');
-  await dashboard.getByRole('button', { name: '对齐任务' }).click();
+  await dashboard.getByRole('button', { name: '对齐任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   for (const group of ['tags', 'resources', 'subtasks']) {
@@ -406,7 +409,7 @@ test('390px 下抽屉首屏与展开后的入口行都不横向溢出', async ({
   const dashboard = await openDashboard(extension);
   await dashboard.setViewportSize({ width: 390, height: 844 });
   await createTodayTask(dashboard, '窄屏抽屉任务');
-  await dashboard.getByRole('button', { name: '窄屏抽屉任务' }).click();
+  await dashboard.getByRole('button', { name: '窄屏抽屉任务', exact: true }).click();
 
   const editor = dashboard.locator('#task-editor');
   const measure = () => editor.evaluate((node) => {

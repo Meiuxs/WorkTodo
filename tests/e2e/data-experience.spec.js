@@ -388,7 +388,7 @@ test('清除所有数据需要确认，清除后业务数据清空而主题保�
   await confirmation.getByRole('button', { name: '取消' }).click();
   await expect(trigger).toBeFocused();
   await page.getByRole('button', { name: '今天' }).click();
-  await expect(page.getByRole('button', { name: '清除前任务' })).toBeVisible();
+  await expect(page.getByRole('button', { name: '清除前任务', exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: '设置' }).click();
   await trigger.click();
@@ -401,7 +401,7 @@ test('清除所有数据需要确认，清除后业务数据清空而主题保�
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.theme)).toBe('dark');
 
   await page.getByRole('button', { name: '今天' }).click();
-  await expect(page.getByRole('button', { name: '清除前任务' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '清除前任务', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '回收站', exact: true }).click();
   await expect(page.locator('.empty-state__title')).toHaveText('回收站空空如也');
 });

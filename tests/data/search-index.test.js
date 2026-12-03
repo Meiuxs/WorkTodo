@@ -44,3 +44,16 @@ test('搜索索引记录包含 taskId、去重 gram 与 revision', () => {
     },
   );
 });
+
+test('大小写归一化不依赖系统 locale', () => {
+  const original = String.prototype.toLocaleLowerCase;
+  String.prototype.toLocaleLowerCase = function (...args) {
+    return original.call(this, 'tr', ...args);
+  };
+  try {
+    assert.equal(normalizeSearchQuery('I'), 'i');
+    assert.equal(normalizeSearchText('I', 'İ'), 'i\ni̇');
+  } finally {
+    String.prototype.toLocaleLowerCase = original;
+  }
+});

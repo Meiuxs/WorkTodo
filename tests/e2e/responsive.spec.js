@@ -7,7 +7,7 @@ test('移动视口下快速新增和任务操作不产生横向溢出', async ({
   await dashboard.getByLabel('记录一个新事项').fill('移动端任务');
   await dashboard.locator('#quick-add-date').selectOption('today');
   await dashboard.getByRole('button', { name: '记录', exact: true }).click();
-  await expect(dashboard.getByRole('button', { name: '移动端任务' })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '移动端任务', exact: true })).toBeVisible();
 
   const overflow = await dashboard.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

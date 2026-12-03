@@ -4,9 +4,9 @@
    全部 aria-hidden，页面状态与说明仍由空状态文字承载，插画只是装饰。 */
 
 const STROKE = 'fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"';
-const SOFT = 'style="fill: var(--art-fill)"';
-const ACCENT_STROKE = 'style="stroke: var(--art-accent)"; fill="none"; stroke-width="3"; stroke-linecap="round"; stroke-linejoin="round"';
-const ACCENT_FILL = 'style="fill: var(--art-accent)"';
+const SOFT = 'class="art-soft"';
+const ACCENT_STROKE = 'class="art-accent-stroke" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"';
+const ACCENT_FILL = 'class="art-accent-fill"';
 
 function svg(body) {
   return `<svg class="empty-state__art" viewBox="0 0 120 96" aria-hidden="true" focusable="false" ${STROKE}>${body}</svg>`;

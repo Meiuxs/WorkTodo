@@ -1061,6 +1061,8 @@ input::placeholder { color: var(--muted); }
 .history-rate__value { color: var(--teal); font-size: var(--fs-h1); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
 .history-rate__track, .history-bar__track { height: var(--track-h); overflow: hidden; border-radius: var(--r-pill); background: var(--line); }
 .history-rate__track span, .history-bar__track span { display: block; height: 100%; border-radius: inherit; background: var(--teal); }
+/* 完成率宽度同样走 CSS 变量，渲染后由 CSSOM 写入 --bar-width。 */
+.history-rate__track > span { width: var(--bar-width); }
 .history-breakdown { margin-top: var(--sp-6); border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-raised); padding: var(--sp-5); }
 .history-breakdown__heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-4); }
 .history-breakdown__heading h3 { margin: 0; font-size: var(--fs-h3); }
@@ -1133,6 +1135,8 @@ input::placeholder { color: var(--muted); }
   border-radius: var(--r-sm) var(--r-sm) 0 0;
   background: var(--teal);
 }
+/* 严格 CSP 下不写内联 style：柱高由渲染逻辑写入 --bar-height（CSSOM 赋值不受 CSP 限制）。 */
+.history-day__column > span { height: var(--bar-height); }
 .history-day--today strong,
 .history-day--today > small:not(.history-day__status) { color: var(--teal); }
 .history-day strong { font-variant-numeric: tabular-nums; }
@@ -1210,6 +1214,10 @@ input::placeholder { color: var(--muted); }
    收集箱、回收站、今天、本周的空状态都保留 .empty-state 的那条线，资料页关掉就不一致了。 */
 .resource-empty-state { padding: var(--sp-10) var(--sp-4); text-align: center; }
 .resource-empty-state .empty-state__text { max-width: 34rem; margin-inline: auto; }
+/* 空状态插画配色：类选择器取代内联 style，严格 CSP 下仍随主题令牌切换。 */
+.art-soft { fill: var(--art-fill); }
+.art-accent-fill { fill: var(--art-accent); }
+.art-accent-stroke { stroke: var(--art-accent); }
 @media (max-width: 700px) {
   .resource-toolbar { grid-template-columns: 1fr; }
   .resource-card { display: grid; }

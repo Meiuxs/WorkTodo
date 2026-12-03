@@ -163,7 +163,7 @@ test('390px 下导航条目全部可见且没有横向溢出', async ({ extensio
   await dashboard.getByLabel('记录一个新事项').fill('窄屏侧栏任务');
   await dashboard.locator('#quick-add-date').selectOption('today');
   await dashboard.getByRole('button', { name: '记录', exact: true }).click();
-  await expect(dashboard.getByRole('button', { name: '窄屏侧栏任务' })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '窄屏侧栏任务', exact: true })).toBeVisible();
 
   const layout = await dashboard.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,

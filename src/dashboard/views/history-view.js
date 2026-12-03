@@ -34,7 +34,7 @@ function renderWeeklyDays(days, todayDate) {
           : '按计划';
     const ariaLabel = `${label}：完成 ${completedCount} 项，计划 ${plannedCount} 项，${statusText}`;
     return `<div class="${classes}" role="listitem" aria-label="${ariaLabel}">
-      <div class="history-day__column"><span style="height: ${height}%"></span></div>
+      <div class="history-day__column"><span data-height="${height}"></span></div>
       <strong>${completedCount}</strong>
       <small>${label}</small>
       <small class="history-day__status">${statusText}</small>
@@ -151,7 +151,7 @@ export function createHistoryView({
         </div>
         <div class="history-report-top">
           <div class="history-insight"><span class="eyebrow">本段结论</span><strong>${summary.completedCount === 0 ? '还没有完成记录' : `已完成 ${summary.completedCount} 项`}</strong><span>${rangeText} · ${summary.completionRate === null ? '暂无可计算完成率' : `完成率 ${completionPercent}%`}</span></div>
-          <div class="history-rate" aria-label="${completionLabel}"><div class="history-rate__value">${summary.completionRate === null ? '—' : `${completionPercent}%`}</div><div class="history-rate__track"><span style="width: ${completionPercent}%"></span></div><span>${summary.completionRate === null ? '暂无计划' : '计划任务完成进度'}</span></div>
+          <div class="history-rate" aria-label="${completionLabel}"><div class="history-rate__value">${summary.completionRate === null ? '—' : `${completionPercent}%`}</div><div class="history-rate__track"><span data-width="${completionPercent}"></span></div><span>${summary.completionRate === null ? '暂无计划' : '计划任务完成进度'}</span></div>
         </div>
         <dl class="metrics report-metrics">
           <div><dt>实际完成</dt><dd>${summary.completedCount}</dd></div>
@@ -192,6 +192,14 @@ export function createHistoryView({
           <div class="history-details__card"><div id="history-list"></div></div>
         </section>
       </section>`;
+      // 柱高与完成率宽度走 CSS 变量而不是内联 style：严格 CSP 下 style 属性会被拦截，
+      // CSSOM（element.style.setProperty）不受限制，渲染后统一写入。
+      for (const bar of root.querySelectorAll('[data-height]')) {
+        bar.style.setProperty('--bar-height', `${bar.dataset.height}%`);
+      }
+      for (const bar of root.querySelectorAll('[data-width]')) {
+        bar.style.setProperty('--bar-width', `${bar.dataset.width}%`);
+      }
       root.querySelectorAll('[data-history-mode]').forEach((button) => {
         button.addEventListener('click', () => {
           mode = button.dataset.historyMode;

@@ -29,8 +29,17 @@ export function checkSyntax(files, run = spawnSync) {
 
 const scriptPath = fileURLToPath(import.meta.url);
 if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === scriptPath) {
-  const sourceRoot = path.resolve(path.dirname(scriptPath), '..', 'src');
-  const files = await collectJavaScriptFiles(sourceRoot);
+  const repoRoot = path.resolve(path.dirname(scriptPath), '..');
+  const roots = ['src', 'server', 'cli', 'mcp']
+    .map((name) => path.join(repoRoot, name));
+  const files = [];
+  for (const root of roots) {
+    try {
+      files.push(...await collectJavaScriptFiles(root));
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
   const failures = checkSyntax(files);
   if (failures.length > 0) {
     console.error(`语法检查失败：${failures.join(', ')}`);

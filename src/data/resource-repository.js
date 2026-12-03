@@ -99,7 +99,7 @@ export class ResourceRepository {
     const relations = await requestResult(transaction.objectStore('taskResources').getAll());
     await transactionResult(transaction);
     const attached = new Set(relations.map((relation) => relation.resourceId));
-    const normalizedText = typeof text === 'string' ? text.trim().toLocaleLowerCase() : '';
+    const normalizedText = typeof text === 'string' ? text.trim().toLowerCase() : '';
     return resources
       .filter((resource) => type === null || resource.type === type)
       .filter((resource) => !unattachedOnly || !attached.has(resource.id))
@@ -107,7 +107,7 @@ export class ResourceRepository {
         if (normalizedText.length === 0) return true;
         return [resource.title, resource.note, resource.url, resource.fileName, resource.content]
           .filter(Boolean)
-          .some((value) => value.toLocaleLowerCase().includes(normalizedText));
+          .some((value) => value.toLowerCase().includes(normalizedText));
       })
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
       .map(clone);

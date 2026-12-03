@@ -4,14 +4,14 @@ async function createTodayTask(dashboard, title) {
   await dashboard.getByLabel('记录一个新事项').fill(title);
   await dashboard.locator('#quick-add-date').selectOption('today');
   await dashboard.getByRole('button', { name: '记录', exact: true }).click();
-  await expect(dashboard.getByRole('button', { name: title })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: title, exact: true })).toBeVisible();
 }
 
 test('编辑抽屉校验失败保持打开，Esc 关闭并恢复焦点', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '编辑抽屉任务');
 
-  const titleButton = dashboard.getByRole('button', { name: '编辑抽屉任务' });
+  const titleButton = dashboard.getByRole('button', { name: '编辑抽屉任务', exact: true });
   await titleButton.click();
   const dialog = dashboard.getByRole('dialog');
   await expect(dialog).toBeVisible();
@@ -40,7 +40,7 @@ test('两个 Dashboard 同时编辑同一 revision 时显示冲突并提供恢�
   const first = await openDashboard(extension);
   await createTodayTask(first, '并发任务');
   const second = await openDashboard(extension);
-  const secondTitle = second.getByRole('button', { name: '并发任务' });
+  const secondTitle = second.getByRole('button', { name: '并发任务', exact: true });
   await expect(secondTitle).toBeVisible();
 
   await secondTitle.click();
@@ -49,6 +49,9 @@ test('两个 Dashboard 同时编辑同一 revision 时显示冲突并提供恢�
   await secondDialog.getByLabel('任务名称').fill('保留的本地修改');
 
   await first.getByRole('checkbox', { name: '完成任务' }).first().click();
+  // Toast 在服务 resolve 后显示，作为"完成已提交到 IndexedDB"的同步点。
+  // 否则 releaseEditorAutosave 可能先释放被阻塞的保存，冲突面板不会出现。
+  await expect(first.getByText('已完成任务')).toBeVisible();
   await releaseEditorAutosave(second);
 
   await expect(secondDialog.getByText('这个任务刚刚在另一个窗口更新过')).toBeVisible();

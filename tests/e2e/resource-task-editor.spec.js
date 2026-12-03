@@ -6,7 +6,7 @@ test('任务可以关联网页资料、文本片段和本地文件元数据', as
   await dashboard.locator('#quick-add-date').selectOption('today');
   await dashboard.getByRole('button', { name: '记录', exact: true }).click();
 
-  const task = dashboard.getByRole('button', { name: '准备评审' });
+  const task = dashboard.getByRole('button', { name: '准备评审', exact: true });
   await task.click();
   const editor = dashboard.getByRole('dialog').first();
   await openEditorGroup(dashboard, 'resources');

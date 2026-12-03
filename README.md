@@ -2,7 +2,7 @@
 
 WorkTodo 是一个无需构建的 Manifest V3 浏览器扩展。扩展运行时不依赖 Node、npm 或网络资源。
 
-开发期需要 Node.js 20+ 仅用于运行测试；目标用户不需要安装 Node.js 或 Playwright。
+开发期与服务器/CLI 需要 Node.js 24+；扩展最终用户不需要安装 Node.js 或 Playwright。
 
 ## 本地测试
 
@@ -16,6 +16,28 @@ Windows 下 E2E 默认使用 Microsoft Edge。可通过 `PLAYWRIGHT_CHANNEL` 指
 开发期视觉预览可在仓库根目录运行 `python -m http.server 4173`，然后打开 `http://127.0.0.1:4173/tests/browser/dashboard-preview.html`。该页面使用轻量浏览器 API 替代层，只用于检查界面，不作为产品运行方式。
 
 测试证据见 `docs/testing/v1.0-test-matrix.md`，发布验收记录见 `docs/acceptance/v1.0-checklist.md`。
+
+## 本地 Web 与 CLI
+
+服务器与 CLI 要求 Node.js 24+，运行时零第三方依赖；stdio MCP 计划在 P2 提供，P1 不包含 `mcp/` 目录。Web 工作台与 CLI 读写同一个服务器侧 SQLite 数据库：
+
+```bash
+# 仓库内开发
+npm run serve
+npm run cli -- add "写周报" --date today
+npm run cli -- list today
+
+# 解压服务器包后（生成的 package.json 没有 scripts）
+node server/main.js serve
+node cli/main.js add "写周报" --date today
+node cli/main.js list today
+```
+
+当前 `import` 只读取单个备份 JSON 文件；目录备份导入计划在 P3 提供，并会要求显式 `--replace`。
+
+HTTP 只监听回环地址。扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
+
+> 注意：Node 24 与 `node:sqlite` 在 UOS/ARM64 目标环境验证通过前，服务器包只作为开发预览，不列为可用发布物。
 
 ## UI 设计规范
 

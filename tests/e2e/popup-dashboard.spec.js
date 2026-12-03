@@ -11,11 +11,11 @@ test('Popup 默认把新任务安排到今天，Dashboard 今日列表刷新后�
 
   const dashboard = await openDashboard(extension);
   await expect(dashboard.locator('#today-list')).toContainText('联系客户');
-  await expect(dashboard.getByRole('button', { name: '联系客户' })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '联系客户', exact: true })).toBeVisible();
 
   await dashboard.reload();
   await expect(dashboard.locator('#today-list')).toContainText('联系客户');
-  await expect(dashboard.getByRole('button', { name: '联系客户' })).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '联系客户', exact: true })).toBeVisible();
 });
 
 test('Popup 快速新增可直接撤销创建', async ({ extension }) => {
