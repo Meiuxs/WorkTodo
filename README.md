@@ -2,7 +2,7 @@
 
 WorkTodo 是一个无需构建的 Manifest V3 浏览器扩展。扩展运行时不依赖 Node、npm 或网络资源。
 
-开发期需要 Node.js 20+ 仅用于运行测试；目标用户不需要安装 Node.js 或 Playwright。
+开发期与服务器/CLI 需要 Node.js 24+；扩展最终用户不需要安装 Node.js 或 Playwright。
 
 ## 本地测试
 
