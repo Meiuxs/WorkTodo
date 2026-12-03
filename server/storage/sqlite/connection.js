@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
@@ -6,6 +7,10 @@ import { migrate, readUserVersion } from './migrations.js';
 import { acquireMigrationLock, isServerRunning } from './lock.js';
 import { withBusyRetry } from './busy.js';
 import { SERVER_SCHEMA_VERSION } from './schema.js';
+
+// 记录当前异步调用链已经加入了哪些连接的事务，用来区分“事务内部的嵌套调用”
+// 与“同一连接上的并发顶层调用”。后者必须报错，否则会静默并入第一个事务。
+const transactionScope = new AsyncLocalStorage();
 
 function closeQuietly(db) {
   try { db.close(); } catch {}
@@ -20,6 +25,12 @@ function rollbackPreservingError(connection, originalError) {
       try { originalError.rollbackError = rollbackError; } catch {}
     }
   }
+}
+
+function concurrentTransactionError() {
+  const error = new Error('同一数据库连接上的事务必须串行执行，请等待当前事务结束后再试');
+  error.name = 'ConcurrentTransactionError';
+  return error;
 }
 
 export async function openDatabase({ dataDir, migrate: runMigrations = true, isServer = false }) {
@@ -62,7 +73,12 @@ export async function openDatabase({ dataDir, migrate: runMigrations = true, isS
 }
 
 export async function withTransaction(connection, fn, mode = 'IMMEDIATE') {
+  // BEGIN 是异步重试入口；在 await 之前同步设置启动中状态，避免并发顶层调用
+  // 在 BEGIN 完成前第二个调用直接执行 BEGIN 或误并入事务。
+  if (connection.inTransaction === 'starting') throw concurrentTransactionError();
   if (connection.inTransaction > 0) {
+    const scope = transactionScope.getStore();
+    if (!scope?.has(connection)) throw concurrentTransactionError();
     connection.inTransaction += 1;
     try {
       return await fn();
@@ -70,10 +86,18 @@ export async function withTransaction(connection, fn, mode = 'IMMEDIATE') {
       connection.inTransaction -= 1;
     }
   }
-  await withBusyRetry(() => connection.db.exec(`BEGIN ${mode}`));
+  connection.inTransaction = 'starting';
+  try {
+    await withBusyRetry(() => connection.db.exec(`BEGIN ${mode}`));
+  } catch (error) {
+    connection.inTransaction = 0;
+    throw error;
+  }
   connection.inTransaction = 1;
   try {
-    const result = await fn();
+    const scope = new Set(transactionScope.getStore() ?? []);
+    scope.add(connection);
+    const result = await transactionScope.run(scope, () => fn());
     await withBusyRetry(() => connection.db.exec('COMMIT'));
     return result;
   } catch (error) {
