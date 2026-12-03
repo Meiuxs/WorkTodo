@@ -5,11 +5,16 @@ import { doneCommand } from './done.js';
 import { startCommand } from './start.js';
 import { postponeCommand } from './postpone.js';
 import { trashCommand } from './trash.js';
+import { importCommand } from './import.js';
+import { exportCommand } from './export.js';
+import { doctorCommand } from './doctor.js';
+import { serveCommand } from './serve.js';
 import { UsageError } from '../args.js';
 
 const COMMANDS = {
   add: addCommand, list: listCommand, show: showCommand, done: doneCommand,
   start: startCommand, postpone: postponeCommand, trash: trashCommand,
+  import: importCommand, export: exportCommand, doctor: doctorCommand, serve: serveCommand,
 };
 
 export async function runCommand(parsed, context, io) {
