@@ -145,7 +145,6 @@ Expected: FAIL，`pkg.version` 为 `0.1.0`，`engines.node` 为 `>=20`，`bin` �
     "test": "npm run test:unit && npm run test:e2e",
     "serve": "node server/main.js serve",
     "cli": "node cli/main.js",
-    "mcp": "node mcp/main.js",
     "preview:edge": "node scripts/preview-edge.mjs"
   },
   "devDependencies": { "@playwright/test": "1.55.0" }
@@ -202,7 +201,7 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === scriptPat
 }
 ```
 
-- [ ] **Step 7: 校验扩展包版本一致**
+- [ ] **Step 7: 校验扩展包版本与 Node 代码隔离**
 
 `scripts/verify-package.mjs` 在读取 manifest 后追加：
 
@@ -212,6 +211,24 @@ if (packageJson.version !== manifest.version) {
   throw new Error(`package.json version ${packageJson.version} does not match manifest ${manifest.version}.`);
 }
 ```
+
+在 ZIP allowlist 校验之后追加：
+
+```js
+const forbiddenEntry = entries.find(({ name }) => /^(server|cli|mcp)\//.test(name));
+if (forbiddenEntry !== undefined) {
+  throw new Error(`扩展包不能包含 Node 运行时目录：${forbiddenEntry.name}`);
+}
+const sourceEntries = await readdir(path.join(repoRoot, 'src'), { recursive: true });
+for (const name of sourceEntries.filter((file) => file.endsWith('.js'))) {
+  const text = await readFile(path.join(repoRoot, 'src', name), 'utf8');
+  if (text.includes('node:sqlite')) {
+    throw new Error(`扩展源码不能引用 node:sqlite：src/${name}`);
+  }
+}
+```
+
+文件顶部补充 `import { readdir } from 'node:fs/promises';`。
 
 - [ ] **Step 8: 运行验证**
 
@@ -253,6 +270,13 @@ import {
 } from '../helpers/fakes.js';
 
 const NOW = '2026-12-03T08:00:00.000Z';
+const TEMPLATE = (id, title) => ({
+  id, active: true, title,
+  scheduledDate: '2026-12-03',
+  recurrence: { frequency: 'daily', interval: 1 },
+  createdAt: NOW,
+  updatedAt: NOW,
+});
 
 test('listByParent 按 id 升序，标签与模板按 id 升序', async () => {
   const parent = createTask({ title: '父任务' }, NOW, 'p');
@@ -268,8 +292,8 @@ test('listByParent 按 id 升序，标签与模板按 id 升序', async () => {
   assert.deepEqual((await tags.list()).map((tag) => tag.id), ['a', 'z']);
 
   const templates = new InMemoryRecurringTemplateRepository([
-    { id: 'z', title: '后', active: true, updatedAt: NOW },
-    { id: 'a', title: '先', active: true, updatedAt: NOW },
+    TEMPLATE('z', '后'),
+    TEMPLATE('a', '先'),
   ]);
   assert.deepEqual((await templates.list()).map((item) => item.id), ['a', 'z']);
 });
@@ -281,12 +305,10 @@ test('重复标签名与重复模板抛 ConstraintError', async () => {
     (error) => error.name === 'ConstraintError',
   );
 
-  const templates = new InMemoryRecurringTemplateRepository([
-    { id: 'r1', title: '周报', active: true, updatedAt: NOW },
-  ]);
+  const templates = new InMemoryRecurringTemplateRepository([TEMPLATE('r1', '周报')]);
   await assert.rejects(
     () => templates.createWithTask(
-      { id: 'r1', title: '周报', active: true, updatedAt: NOW },
+      TEMPLATE('r1', '周报'),
       createTask({ title: '周报' }, NOW, 'x'),
       { id: 'e1', taskId: 'x', type: 'CREATE', occurredAt: NOW, detail: null },
     ),
@@ -351,6 +373,44 @@ if (this.#templates.has(template.id)) {
 ```js
 return clone([...this.#tags.values()].sort(compareById));
 return clone([...this.#templates.values()].sort(compareById));
+```
+
+`InMemoryTagRepository` 还必须能绑定同一个任务仓储，否则契约套件里删除标签不会影响 `tasks`（新增 `#taskRepository` 私有字段）：
+
+```js
+constructor(tags = [], { tasks = [], events = [], taskRepository = null } = {}) {
+  this.#tags = new Map(tags.map((tag) => [tag.id, prepareTag(tag)]));
+  this.#tasks = new Map(tasks.map((task) => [task.id, prepareTask(task)]));
+  this.#events = events.map((event) => createTaskEvent(event));
+  this.#taskRepository = taskRepository;
+}
+
+async deleteAndDetach(id, options) {
+  if (this.#taskRepository !== null) {
+    if (!this.#tags.has(id)) throw new ValidationError(`标签 ${id} 不存在`);
+    if (typeof options?.createEvent !== 'function') throw new ValidationError('删除标签需要事件创建函数');
+    const snapshot = await this.#taskRepository.exportAll();
+    try {
+      const affected = (await this.#taskRepository.list())
+        .filter((task) => task.tagIds.includes(id));
+      for (const current of affected) {
+        const task = prepareTask({
+          ...current,
+          tagIds: current.tagIds.filter((tagId) => tagId !== id),
+          updatedAt: options.updatedAt,
+          revision: current.revision + 1,
+        });
+        await this.#taskRepository.update(task, current.revision, prepareEvent(task.id, options.createEvent(task)));
+      }
+      this.#tags.delete(id);
+      return;
+    } catch (error) {
+      await this.#taskRepository.replaceAll(snapshot);
+      throw error;
+    }
+  }
+  // 原有基于数组的实现保留，供只使用 tags/tasks 快照的旧测试使用。
+}
 ```
 
 - [ ] **Step 4: 增加 InMemoryResourceRepository**
@@ -503,7 +563,7 @@ test('大小写归一化不依赖系统 locale', () => {
 - [ ] **Step 2: 运行确认失败或行为不同**
 
 Run: `node --test tests/data/search-index.test.js`
-Expected: 在土耳其语 locale 下可能失败；至少确认当前实现使用 `toLocaleLowerCase`。
+Expected: 在默认 locale 下可能直接通过（`toLocaleLowerCase` 与 `toLowerCase` 结果相同）；该测试用于锁定归一化结果，不要求先红。仍必须完成 Step 3 的替换。
 
 - [ ] **Step 3: 替换实现**
 
@@ -687,12 +747,14 @@ git commit -m "重构：移除工作台内联样式以支持严格 CSP"
 ### Task 5: Dashboard 共享装配与运行时能力位
 
 **Files:**
+- Create: `src/dashboard/capabilities.js`
 - Create: `src/dashboard/app.js`
 - Create: `src/dashboard/main-extension.js`
 - Modify: `src/dashboard/index.js`
 - Modify: `src/dashboard/views/settings-view.js`
 - Modify: `src/dashboard/views/all-tasks-view.js`
 - Modify: `src/dashboard/shortcuts.js`
+- Test: `tests/services/dashboard-capabilities.test.js`
 
 **Interfaces:**
 - Produces: `mountDashboard({ services, runtime })`；`runtime.capabilities` 见 spec §9.2。
@@ -705,7 +767,7 @@ git commit -m "重构：移除工作台内联样式以支持严格 CSP"
 ```js
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { pickRoute } from '../../src/dashboard/app.js';
+import { pickRoute } from '../../src/dashboard/capabilities.js';
 
 test('未启用的路由回退到 today', () => {
   const capabilities = { views: ['today', 'inbox', 'settings'] };
@@ -720,14 +782,25 @@ test('未启用的路由回退到 today', () => {
 Run: `node --test tests/services/dashboard-capabilities.test.js`
 Expected: FAIL，`app.js` 不存在。
 
-- [ ] **Step 3: 创建 app.js**
+- [ ] **Step 3: 创建 capabilities.js 与 app.js**
 
-把 `src/dashboard/index.js` 第 1-2 行、第 15-35 行（视图/控制器/工具导入）、第 37-52 行（`routeMeta`）、第 78-587 行（DOM 装配到 initialize）迁移到 `app.js`。删除其中的仓储构造与服务构造，改为：
+`src/dashboard/capabilities.js`（纯函数，不导入任何视图或 DOM）：
+
+```js
+export function pickRoute(route, capabilities) {
+  const views = capabilities?.views ?? [];
+  return views.includes(route) ? route : 'today';
+}
+```
+
+把 `src/dashboard/index.js` 第 37-52 行（`routeMeta`）与第 53-587 行整体迁移到 `app.js`，并遵守两条硬性边界：
+
+1. `app.js` 顶层只允许 `import`、`routeMeta` 常量与函数声明；不得出现 `document`、`chrome`、仓储/服务构造或 `initialize()` 调用。所有 DOM 查询、事件绑定和 `initialize()` 都在 `mountDashboard` 内部执行。
+2. 删除原第 3-14、27-28、32-34 行的仓储/服务导入与第 53-77 行的构造，改为从参数解构：
 
 ```js
 import { formatLocalDay, toLocalDate } from '../domain/dates.js';
 import { applyTheme, THEME_SETTINGS } from '../shared/theme.js';
-import { generateId } from '../shared/ids.js';
 import { DashboardController } from './dashboard-controller.js';
 import { UndoController } from './undo-controller.js';
 import { createTaskEditor } from './task-editor.js';
@@ -745,21 +818,20 @@ import { createNavBadges } from './nav-badges.js';
 import { readRoute, readViewSection, writeRoute, DEFAULT_ROUTE } from './hash.js';
 import { createResourcePicker } from './resource-picker.js';
 import { createResourcesView } from './views/resources-view.js';
-
-export function pickRoute(route, capabilities) {
-  const views = capabilities?.views ?? [];
-  return views.includes(route) ? route : 'today';
-}
+import { pickRoute } from './capabilities.js';
 
 export function mountDashboard({ services, runtime }) {
+  const {
+    taskService, subtaskService, recurringService, query, statistics, summaryService,
+    resourceService, settingsRepository, backupService, csvService, tagService,
+  } = services;
   const capabilities = runtime.capabilities;
-  // 以下为原 index.js 的共享装配，外部依赖全部来自 services。
-  // 关键替换：
-  // chrome.runtime.sendMessage(...) -> runtime.notifyTaskChanged(taskId)
-  // chrome.runtime.onMessage.addListener(...) -> runtime.onExternalChange(handler)
-  // chrome.runtime.getManifest().version -> runtime.getVersion()
-  // settings-view 增加 capabilities 与 confirmAction
-  // all-tasks-view 增加 showResourceFilter: capabilities.resources
+  const root = document.querySelector('#view-root');
+  // 第 78-587 行的其余 DOM 装配原样放在这里，并按下表替换 chrome.runtime：
+  // 原第 348 行 sendMessage -> runtime.notifyTaskChanged(message.taskId)
+  // 原第 368 行 chrome.runtime.sendMessage -> runtime.notifyTaskChanged(result.task.id)
+  // 原第 564 行 chrome.runtime.onMessage.addListener -> runtime.onExternalChange(handler)
+  // 文件末尾在这里调用 initialize()，不要在模块顶层调用。
 }
 ```
 
@@ -879,7 +951,23 @@ async function navigate(route) {
 }
 ```
 
-`shortcuts.js` 的 `t/w/m` 仍调用 `navigate`，由 `pickRoute` 回退，无需改键位。
+`shortcuts.js` 增加 `enabledViews` 参数，未启用的键直接忽略，而不是导航后回退：
+
+```js
+export function createShortcutHandler({ navigate, focusQuickAdd, focusSearch, isBlocked = () => false, enabledViews = null }) {
+  const allowed = (route) => enabledViews === null || enabledViews.includes(route);
+  const actions = {
+    n: focusQuickAdd,
+    f: focusSearch,
+    t: () => { if (allowed('today')) navigate('today'); },
+    w: () => { if (allowed('week')) navigate('week'); },
+    m: () => { if (allowed('month')) navigate('month'); },
+  };
+  // 其余逻辑保持不变
+}
+```
+
+`app.js` 传入 `enabledViews: capabilities.views`。
 
 - [ ] **Step 7: 设置页能力裁剪**
 
@@ -890,13 +978,54 @@ capabilities = { settingsSections: ['appearance', 'data', 'categories', 'tags', 
 confirmAction = async () => false,
 ```
 
-用 `const sections = new Set(capabilities.settingsSections);` 包裹各 `<section>` 模板；所有 `querySelector(...).addEventListener` 改为可选链：
+用 `const sections = new Set(capabilities.settingsSections);` 包裹各 `<section>` 模板。**所有**区块相关的查询都必须允许元素不存在（Web 端只渲染 `categories` 与 `tags`）：
 
 ```js
-root.querySelector('[data-theme-setting]')?.addEventListener('change', ...);
-root.querySelector('#export-backup')?.addEventListener('click', ...);
-root.querySelector('#import-file')?.addEventListener('change', ...);
+const themeSelect = root.querySelector('[data-theme-setting]');
+if (themeSelect !== null) {
+  themeSelect.value = selectedTheme;
+  themeSelect.addEventListener('change', () => { /* 原逻辑 */ });
+}
+
+root.querySelector('#export-backup')?.addEventListener('click', () => {
+  runViewAction(() => exportBackup(signal), { signal, onError });
+});
+root.querySelector('#export-csv')?.addEventListener('click', () => {
+  runViewAction(() => exportCsv(), { signal, onError });
+});
+root.querySelector('#import-file')?.addEventListener('change', (event) => {
+  // 原逻辑
+});
+
+const clearDialog = root.querySelector('#clear-all-dialog');
+const clearTrigger = root.querySelector('#clear-all-data');
+clearTrigger?.addEventListener('click', () => {
+  clearDialog.showModal();
+  clearDialog.querySelector('[value="cancel"]')?.focus();
+});
+clearDialog?.addEventListener('close', () => {
+  // 原逻辑
+});
 ```
+
+`renderDataState` 已在 `#data-state` 不存在时提前返回，无需改动；分类相关的 `renderCategoryList` 也只在 `sections.has('categories')` 时绑定。
+
+- [ ] **Step 8: Web 禁用本机路径引用**
+
+`createResourcePicker` 增加 `referenceFiles = true` 参数；为 `false` 时强制上传副本，不提供“引用本机路径”模式：
+
+```js
+if (!referenceFiles) {
+  saveCopy.checked = true;
+  saveCopy.disabled = true;
+  dialog.querySelector('[data-resource-copy-field]').hidden = true;
+}
+// 提交时：
+const saveCopyValue = referenceFiles ? saveCopy.checked : true;
+resource = await resourceService.createFile({ ..., saveCopy: saveCopyValue });
+```
+
+`task-editor.js` 把 `capabilities.referenceFiles` 透传给 `createResourcePicker`；Web 端 capabilities 设为 `false`。
 
 新增标签管理 section（仅 `sections.has('tags')` 时输出）：
 
@@ -942,16 +1071,16 @@ root.querySelector('.tag-list')?.addEventListener('click', (event) => {
 });
 ```
 
-- [ ] **Step 8: 全部任务资料筛选能力**
+- [ ] **Step 9: 全部任务资料筛选能力**
 
 `all-tasks-view.js` 参数增加 `showResourceFilter = true`；筛选区输出 `hasResources` 的条件改为 `showResourceFilter ? '<label>资料…</label>' : ''`；`app.js` 传 `showResourceFilter: capabilities.resources`。
 
-- [ ] **Step 9: 运行扩展测试**
+- [ ] **Step 10: 运行扩展测试**
 
 Run: `node --test tests/services/dashboard-capabilities.test.js && npm run test:e2e:shared`
 Expected: PASS，扩展行为不回归。
 
-- [ ] **Step 10: 提交**
+- [ ] **Step 11: 提交**
 
 ```bash
 git add src/dashboard/index.js src/dashboard/app.js src/dashboard/main-extension.js src/dashboard/views/settings-view.js src/dashboard/views/all-tasks-view.js src/dashboard/shortcuts.js tests/services/dashboard-capabilities.test.js
@@ -999,9 +1128,21 @@ export const VOID_METHODS = new Set([
 ]);
 
 export const HTTP_COMMAND_METHODS = new Set([
-  'tasks.deleteCategoryAndMoveTasks', 'tags.deleteAndDetach',
+  'tasks.create', 'tasks.findByOccurrenceKey', 'tasks.createIfOccurrenceAbsent', 'tasks.get',
+  'tasks.update', 'tasks.list', 'tasks.listTrashed', 'tasks.permanentlyDelete', 'tasks.deleteCreated',
+  'tasks.listScheduled', 'tasks.listCompleted', 'tasks.listCreated', 'tasks.listByLifecycle',
+  'tasks.listByParent', 'tasks.listEventsByOccurredAt', 'tasks.getMany', 'tasks.search',
+  'tasks.createCategory', 'tasks.getCategory', 'tasks.listCategories', 'tasks.updateCategory',
+  'tasks.deleteCategoryAndMoveTasks',
+  'tags.create', 'tags.get', 'tags.list', 'tags.update', 'tags.deleteAndDetach',
+  'templates.createWithTask', 'templates.get', 'templates.list', 'templates.update',
+  'resources.create', 'resources.get', 'resources.update', 'resources.list', 'resources.attachTask',
+  'resources.detachTask', 'resources.listForTask', 'resources.listTaskIds', 'resources.delete',
+  'settings.getSettings', 'settings.saveSettings', 'settings.getMetadata', 'settings.saveMetadata',
 ]);
 ```
+
+`HTTP_COMMAND_METHODS` 是显式枚举的允许列表；`tasks.exportAll`、`tasks.replaceAll`、`resources.exportAll`、`resources.replaceAll` 不在其中，HTTP 客户端不能整库导出或覆盖。
 
 - [ ] **Step 2: 创建共享套件**
 
@@ -1095,7 +1236,7 @@ registerRepositoryContract({
     const tasks = new InMemoryTaskRepository();
     return {
       tasks,
-      tags: new InMemoryTagRepository([], [], []),
+      tags: new InMemoryTagRepository([], { taskRepository: tasks }),
       templates: new InMemoryRecurringTemplateRepository([], tasks),
       resources: new InMemoryResourceRepository(),
       settings: new SettingsRepository(new InMemoryStorageArea()),
@@ -1126,8 +1267,9 @@ git commit -m "测试：新增仓储端口契约与内存实现套件"
 - Test: `tests/server/sqlite-connection.test.js`
 
 **Interfaces:**
-- Produces: `SERVER_SCHEMA_VERSION`、`openDatabase({ dataDir })`、`withTransaction(connection, fn, mode)`、`acquireServerLock(dataDir)`、`releaseLock(lock)`。
+- Produces: `SERVER_SCHEMA_VERSION`、`openDatabase({ dataDir, migrate, isServer })`、`withTransaction(connection, fn, mode)`、`acquireServerLock(dataDir)`、`releaseLock(lock)`。
 - `openDatabase` 是异步函数，完成迁移后直接返回 connection：`{ db, dbPath, dataDir, inTransaction }`；所有调用方都写 `await openDatabase({ dataDir })`。
+- `migrate: false` 用于 `doctor` 只读诊断；`isServer: true` 表示调用方已持有 `server.lock`，不得因自身锁而拒绝迁移。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1147,9 +1289,8 @@ test('SQLite 建库、版本、WAL 与事务回滚', async () => {
   try {
     assert.equal(connection.db.prepare('PRAGMA user_version').get().user_version, SERVER_SCHEMA_VERSION);
     assert.equal(connection.db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
-    assert.throws(() => connection.db.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').run('a', '1'));
     await assert.rejects(() => withTransaction(connection, async () => {
-      connection.db.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').run('a', '1');
+      connection.db.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').run('a', '"1"');
       throw new Error('boom');
     }), /boom/);
     assert.equal(connection.db.prepare('SELECT COUNT(*) AS count FROM app_state').get().count, 0);
@@ -1288,9 +1429,9 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { migrate, readUserVersion } from './migrations.js';
-import { acquireMigrationLock } from './lock.js';
+import { acquireMigrationLock, isServerRunning } from './lock.js';
 
-export async function openDatabase({ dataDir }) {
+export async function openDatabase({ dataDir, migrate: runMigrations = true, isServer = false }) {
   mkdirSync(path.join(dataDir, 'backups'), { recursive: true });
   const dbPath = path.join(dataDir, 'worktodo.db');
   const db = new DatabaseSync(dbPath);
@@ -1299,6 +1440,13 @@ export async function openDatabase({ dataDir }) {
   db.exec('PRAGMA synchronous = NORMAL');
   db.exec('PRAGMA foreign_keys = OFF');
   const connection = { db, dbPath, dataDir, inTransaction: 0 };
+  if (!runMigrations) return connection;
+  if (readUserVersion(db) !== SERVER_SCHEMA_VERSION && !isServer && isServerRunning(dataDir)) {
+    db.close();
+    const error = new Error('服务器正在运行，请先停止服务器再升级数据库');
+    error.name = 'UsageError';
+    throw error;
+  }
   // 已是最新版本时不加锁，避免并发启动的 CLI 在 migration.lock 上互相阻塞。
   const lock = readUserVersion(db) === SERVER_SCHEMA_VERSION
     ? null
@@ -1494,6 +1642,17 @@ export function eventToRow(event) {
 export function eventFromRow(row) {
   return JSON.parse(row.data);
 }
+
+// node:sqlite 的唯一约束错误是普通 Error（code=ERR_SQLITE_ERROR），
+// 这里统一成与其他仓储一致的 ConstraintError 名称。
+export function asConstraintError(error, message = '数据已存在') {
+  if (error?.code === 'ERR_SQLITE_ERROR' && /UNIQUE constraint failed/.test(error.message)) {
+    const wrapped = new Error(message);
+    wrapped.name = 'ConstraintError';
+    return wrapped;
+  }
+  return error;
+}
 ```
 
 - [ ] **Step 4: 写任务仓储**
@@ -1501,9 +1660,9 @@ export function eventFromRow(row) {
 ```js
 import { ConflictError, ValidationError } from '../../../src/domain/errors.js';
 import { validateTask } from '../../../src/domain/task.js';
-import { createSearchIndexRecord, normalizeSearchQuery, querySearchGrams } from '../../../src/data/search-index.js';
+import { createSearchIndexRecord, normalizeSearchQuery, normalizeSearchText, querySearchGrams } from '../../../src/data/search-index.js';
 import { withTransaction } from './connection.js';
-import { eventFromRow, eventToRow, taskFromRow, taskToRow } from './mappers.js';
+import { eventFromRow, eventToRow, taskFromRow, taskToRow, asConstraintError } from './mappers.js';
 
 function clone(value) { return structuredClone(value); }
 
@@ -1527,12 +1686,16 @@ export class SqliteTaskRepository {
     validateTask(task);
     return withTransaction(this.#connection, async () => {
       const row = taskToRow(task);
-      this.#connection.db.prepare(`INSERT INTO tasks
-        (id, data, tagIds, scheduledDate, lifecycle, completedAt, createdAt, categoryId, trashedAt, parentId, seriesId, occurrenceKey)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
-        row.id, row.data, row.tagIds, row.scheduledDate, row.lifecycle, row.completedAt,
-        row.createdAt, row.categoryId, row.trashedAt, row.parentId, row.seriesId, row.occurrenceKey,
-      );
+      try {
+        this.#connection.db.prepare(`INSERT INTO tasks
+          (id, data, tagIds, scheduledDate, lifecycle, completedAt, createdAt, categoryId, trashedAt, parentId, seriesId, occurrenceKey)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          row.id, row.data, row.tagIds, row.scheduledDate, row.lifecycle, row.completedAt,
+          row.createdAt, row.categoryId, row.trashedAt, row.parentId, row.seriesId, row.occurrenceKey,
+        );
+      } catch (error) {
+        throw asConstraintError(error, `任务 ${task.id} 已存在`);
+      }
       const eventRow = eventToRow(event);
       this.#connection.db.prepare('INSERT INTO events (id, taskId, occurredAt, data) VALUES (?, ?, ?, ?)')
         .run(eventRow.id, eventRow.taskId, eventRow.occurredAt, eventRow.data);
@@ -1658,6 +1821,7 @@ export class SqliteTaskRepository {
       .filter((row) => row !== undefined)
       .map((row) => taskFromRow(row))
       .filter((task) => task.trashedAt === null)
+      .filter((task) => normalizeSearchText(task.title, task.description).includes(query))
       .map(clone);
   }
 
@@ -1669,7 +1833,7 @@ export class SqliteTaskRepository {
 }
 ```
 
-**剩余 7 个方法在 Task 9 实现**：`permanentlyDelete`、`deleteCreated`、`createCategory`、`getCategory`、`listCategories`、`updateCategory`、`deleteCategoryAndMoveTasks`、`exportAll`、`replaceAll`。Task 9 直接在本类上补方法。
+**剩余 9 个方法在 Task 9 实现**：`permanentlyDelete`、`deleteCreated`、`createCategory`、`getCategory`、`listCategories`、`updateCategory`、`deleteCategoryAndMoveTasks`、`exportAll`、`replaceAll`。Task 9 直接在本类上补方法。
 
 - [ ] **Step 5: 运行测试**
 
@@ -1764,8 +1928,12 @@ Expected: FAIL，`deleteCategoryAndMoveTasks` 不存在。
   }
 
   async createCategory(category) {
-    this.#connection.db.prepare('INSERT INTO categories (id, data) VALUES (?, ?)')
-      .run(category.id, JSON.stringify(category));
+    try {
+      this.#connection.db.prepare('INSERT INTO categories (id, data) VALUES (?, ?)')
+        .run(category.id, JSON.stringify(category));
+    } catch (error) {
+      throw asConstraintError(error, `分类 ${category.id} 已存在`);
+    }
     return clone(category);
   }
 
@@ -1909,9 +2077,11 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { openDatabase } from '../../server/storage/sqlite/connection.js';
+import { SqliteTaskRepository } from '../../server/storage/sqlite/task-repository.js';
 import { SqliteTagRepository } from '../../server/storage/sqlite/tag-repository.js';
 import { SqliteTemplateRepository } from '../../server/storage/sqlite/template-repository.js';
 import { SqliteSettingsRepository } from '../../server/storage/sqlite/settings-repository.js';
+import { createTask } from '../../src/domain/task.js';
 
 const NOW = '2026-12-03T08:00:00.000Z';
 
@@ -1926,10 +2096,15 @@ test('标签唯一名、删除去关联；模板与设置往返', async () => {
       (error) => error.name === 'ConstraintError',
     );
 
-    const templates = new SqliteTemplateRepository({ connection });
+    const taskRepository = new SqliteTaskRepository({ connection });
+    const templates = new SqliteTemplateRepository({ connection, taskRepository });
     await templates.createWithTask(
-      { id: 'r1', title: '周报', active: true, updatedAt: NOW },
-      { id: 'task1' }, { id: 'e1', taskId: 'task1', type: 'CREATE', occurredAt: NOW, detail: null },
+      {
+        id: 'r1', active: true, title: '周报', scheduledDate: '2026-12-03',
+        recurrence: { frequency: 'daily', interval: 1 }, createdAt: NOW, updatedAt: NOW,
+      },
+      createTask({ title: '周报' }, NOW, 'task1'),
+      { id: 'e1', taskId: 'task1', type: 'CREATE', occurredAt: NOW, detail: null },
     );
     assert.equal((await templates.get('r1')).title, '周报');
 
@@ -1992,8 +2167,17 @@ export class SqliteTagRepository {
   async update(tag) {
     const current = this.#connection.db.prepare('SELECT id FROM tags WHERE id = ?').get(tag.id);
     if (current === undefined) throw new ValidationError(`标签 ${tag.id} 不存在`);
-    this.#connection.db.prepare('UPDATE tags SET name = ?, data = ? WHERE id = ?')
-      .run(tag.name.trim(), JSON.stringify({ ...tag, name: tag.name.trim() }), tag.id);
+    try {
+      this.#connection.db.prepare('UPDATE tags SET name = ?, data = ? WHERE id = ?')
+        .run(tag.name.trim(), JSON.stringify({ ...tag, name: tag.name.trim() }), tag.id);
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE')) {
+        const conflict = new Error('标签名称已存在');
+        conflict.name = 'ConstraintError';
+        throw conflict;
+      }
+      throw error;
+    }
     return clone({ ...tag, name: tag.name.trim() });
   }
 
@@ -2033,6 +2217,7 @@ export class SqliteTagRepository {
 
 ```js
 import { validateRecurringTemplate } from '../../../src/domain/recurring-template.js';
+import { createTaskEvent } from '../../../src/domain/task-event.js';
 import { withTransaction } from './connection.js';
 
 function clone(value) { return structuredClone(value); }
@@ -2044,8 +2229,15 @@ export class SqliteTemplateRepository {
 
   async createWithTask(template, task, event) {
     validateRecurringTemplate(template);
+    const eventToSave = createTaskEvent(event);
+    if (eventToSave.taskId !== task.id) throw new TypeError('event.taskId 必须与任务一致');
+    if (this.#connection.db.prepare('SELECT id FROM recurring_templates WHERE id = ?').get(template.id) !== undefined) {
+      const error = new Error(`重复模板 ${template.id} 已存在`);
+      error.name = 'ConstraintError';
+      throw error;
+    }
     return withTransaction(this.#connection, async () => {
-      await this.#taskRepository.create(task, event);
+      await this.#taskRepository.create(task, eventToSave);
       this.#connection.db.prepare('INSERT INTO recurring_templates (id, active, data) VALUES (?, ?, ?)')
         .run(template.id, template.active === true ? 1 : 0, JSON.stringify(template));
       return { template: clone(template), task: clone(task) };
@@ -2153,6 +2345,7 @@ git commit -m "新增：SQLite 标签、模板与设置仓储"
 **Files:**
 - Create: `server/storage/sqlite/resource-repository.js`
 - Test: `tests/server/sqlite-resource-repository.test.js`
+- Test: `tests/contract/sqlite.test.js`
 
 **Interfaces:**
 - Produces: `SqliteResourceRepository`，实现 11 个方法；Blob 存 `resource_blobs.blob`。
@@ -2202,6 +2395,7 @@ Expected: FAIL。
 
 ```js
 import { ConflictError, ValidationError } from '../../../src/domain/errors.js';
+import { validateResource } from '../../../src/domain/resource.js';
 import { withTransaction } from './connection.js';
 
 function clone(value) { return structuredClone(value); }
@@ -2220,9 +2414,16 @@ export class SqliteResourceRepository {
   #fromRow(row) { return JSON.parse(row.data); }
 
   async create(resource) {
+    validateResource(resource);
     return withTransaction(this.#connection, async () => {
-      this.#connection.db.prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
-        .run(resource.id, resource.type, resource.updatedAt, resource.storageMode ?? null, JSON.stringify(metadata(resource)));
+      try {
+        this.#connection.db.prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
+          .run(resource.id, resource.type, resource.updatedAt, resource.storageMode ?? null, JSON.stringify(metadata(resource)));
+      } catch (error) {
+        const conflict = new Error(`资料 ${resource.id} 已存在`);
+        conflict.name = 'ConstraintError';
+        throw conflict;
+      }
       if (resource.blob instanceof Blob) {
         const bytes = new Uint8Array(await resource.blob.arrayBuffer());
         this.#connection.db.prepare('INSERT INTO resource_blobs (id, blob) VALUES (?, ?)').run(resource.id, bytes);
@@ -2244,6 +2445,7 @@ export class SqliteResourceRepository {
   }
 
   async update(resource, expectedRevision = resource.revision - 1) {
+    validateResource(resource);
     return withTransaction(this.#connection, async () => {
       const row = this.#connection.db.prepare('SELECT data FROM resources WHERE id = ?').get(resource.id);
       if (row === undefined) throw new ValidationError(`资料 ${resource.id} 不存在`);
@@ -2329,9 +2531,11 @@ export class SqliteResourceRepository {
   }
 
   async replaceAll(snapshot) {
+    const resources = snapshot.resources ?? [];
+    for (const resource of resources) validateResource(resource);
     return withTransaction(this.#connection, async () => {
       for (const table of ['resources', 'task_resources', 'resource_blobs']) this.#connection.db.exec(`DELETE FROM ${table}`);
-      for (const resource of snapshot.resources ?? []) {
+      for (const resource of resources) {
         this.#connection.db.prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
           .run(resource.id, resource.type, resource.updatedAt, resource.storageMode ?? null, JSON.stringify(metadata(resource)));
         if (resource.blob instanceof Blob) {
@@ -2348,15 +2552,49 @@ export class SqliteResourceRepository {
 }
 ```
 
-- [ ] **Step 4: 运行测试**
+- [ ] **Step 4: 接入 SQLite 契约套件**
 
-Run: `node --test tests/server/sqlite-resource-repository.test.js`
-Expected: PASS。
+新建 `tests/contract/sqlite.test.js`：
 
-- [ ] **Step 5: 提交**
+```js
+import { after } from 'node:test';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { openDatabase } from '../../server/storage/sqlite/connection.js';
+import { createSqliteRepositories } from '../../server/storage/sqlite/index.js';
+import { registerRepositoryContract } from './repository-suite.js';
+
+const opened = [];
+const directories = [];
+
+after(async () => {
+  for (const connection of opened) connection.db.close();
+  for (const directory of directories) await rm(directory, { recursive: true, force: true });
+});
+
+registerRepositoryContract({
+  label: 'SQLite',
+  createRepositories: async () => {
+    const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-contract-'));
+    directories.push(dataDir);
+    const connection = await openDatabase({ dataDir });
+    opened.push(connection);
+    return createSqliteRepositories({ connection });
+  },
+});
+```
+
+- [ ] **Step 5: 运行测试**
+
+Run: `node --test tests/server/sqlite-resource-repository.test.js tests/contract/sqlite.test.js`
+Expected: PASS。契约套件失败时修 SQLite 实现，不在套件里放宽断言。
+
+- [ ] **Step 6: 提交**
 
 ```bash
-git add server/storage/sqlite/resource-repository.js tests/server/sqlite-resource-repository.test.js
+git add server/storage/sqlite/resource-repository.js tests/server/sqlite-resource-repository.test.js tests/contract/sqlite.test.js
 git commit -m "新增：SQLite 资料仓储与文件副本"
 ```
 
@@ -2430,7 +2668,7 @@ test('配置下发 token、静态资源、Host/Origin/路径防护', async () =>
 Run: `node --test tests/server/http-server.test.js`
 Expected: FAIL。
 
-- [ ] **Step 3: 写 errors.js**
+- [ ] **Step 3: 写 errors.js 与 blob.js**
 
 ```js
 const MAP = {
@@ -2466,6 +2704,46 @@ export function toHttpError(error) {
 }
 ```
 
+`server/http/blob.js`（只处理资料相关参数，不做全量递归）：
+
+```js
+export function decodeBlob(value) {
+  if (value?.__worktodoBlob !== true) return value;
+  return new Blob([Buffer.from(value.base64, 'base64')], { type: value.mimeType ?? '' });
+}
+
+export async function encodeBlob(blob) {
+  if (!(blob instanceof Blob)) return blob;
+  return {
+    __worktodoBlob: true,
+    mimeType: blob.type,
+    base64: Buffer.from(await blob.arrayBuffer()).toString('base64'),
+  };
+}
+
+export function decodeCommandArgs(repo, method, args) {
+  if (repo !== 'resources' || !['create', 'update'].includes(method)) return args;
+  return args.map((arg, index) => (
+    index === 0 && arg !== null && typeof arg === 'object' && arg.blob != null
+      ? { ...arg, blob: decodeBlob(arg.blob) }
+      : arg
+  ));
+}
+
+export async function encodeCommandResult(repo, method, result) {
+  if (repo !== 'resources' || result === null || result === undefined) return result;
+  if (['create', 'update', 'get'].includes(method)) {
+    return result.blob instanceof Blob ? { ...result, blob: await encodeBlob(result.blob) } : result;
+  }
+  if (method === 'listForTask') {
+    return Promise.all(result.map(async (item) => (
+      item.blob instanceof Blob ? { ...item, blob: await encodeBlob(item.blob) } : item
+    )));
+  }
+  return result;
+}
+```
+
 - [ ] **Step 4: 写 server.js**
 
 ```js
@@ -2475,6 +2753,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { toHttpError } from './errors.js';
+import { decodeCommandArgs, encodeCommandResult } from './blob.js';
 
 const STATIC_PREFIXES = ['/dashboard/', '/domain/', '/services/', '/shared/', '/styles/', '/data/', '/web/'];
 const MIME = new Map([
@@ -2562,19 +2841,28 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
         if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
           json(res, 415, { ok: false, error: { code: 'CONTENT_TYPE', message: '需要 application/json' } }); return;
         }
+        let raw;
         let body;
         try {
-          body = JSON.parse(await readBody(req, 1024 * 1024));
+          raw = await readBody(req, 32 * 1024 * 1024);
+          body = JSON.parse(raw);
         } catch (error) {
           if (error?.status === 413) throw error;
           json(res, 400, { ok: false, error: { code: 'VALIDATION', message: '请求体不是合法 JSON' } });
           return;
         }
+        const hasBlob = raw.includes('"__worktodoBlob":true');
+        if (!hasBlob && Buffer.byteLength(raw) > 1024 * 1024) {
+          json(res, 413, { ok: false, error: { code: 'TOO_LARGE', message: '不含资料副本的请求不能超过 1MB' } });
+          return;
+        }
         if (typeof body?.repo !== 'string' || typeof body?.method !== 'string' || !Array.isArray(body?.args)) {
           json(res, 400, { ok: false, error: { code: 'VALIDATION', message: '请求格式错误' } }); return;
         }
-        const result = await commandHandler({ repo: body.repo, method: body.method, args: body.args });
-        json(res, 200, { ok: true, result: result === undefined ? null : result });
+        const args = decodeCommandArgs(body.repo, body.method, body.args);
+        const result = await commandHandler({ repo: body.repo, method: body.method, args });
+        const payload = result === undefined ? null : await encodeCommandResult(body.repo, body.method, result);
+        json(res, 200, { ok: true, result: payload });
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -2602,6 +2890,10 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
       });
       res.end(req.method === 'HEAD' ? undefined : data);
     } catch (error) {
+      if (error?.code === 'ENOENT') {
+        send(res, 404, 'Not found');
+        return;
+      }
       const mapped = toHttpError(error);
       if (mapped.status === 413) {
         json(res, 413, { ok: false, error: { code: 'TOO_LARGE', message: '请求体过大' } });
@@ -2628,7 +2920,7 @@ Expected: PASS。若 `server.address()` 在第一个请求前为 null，改成�
 - [ ] **Step 6: 提交**
 
 ```bash
-git add server/http/server.js server/http/errors.js tests/server/http-server.test.js
+git add server/http/server.js server/http/errors.js server/http/blob.js tests/server/http-server.test.js
 git commit -m "新增：HTTP 核心服务器与安全防护"
 ```
 
@@ -2643,7 +2935,7 @@ git commit -m "新增：HTTP 核心服务器与安全防护"
 - Test: `tests/server/http-command.test.js`
 
 **Interfaces:**
-- Produces: `createCommandHandler({ repositories, now, generateId })`；`createServerApp({ dataDir, port })` 返回 `{ instance, connection, repositories, services, close }`。
+- Produces: `createCommandHandler({ repositories, now, generateId })`；`createServerApp({ dataDir, version })` 返回 `{ instance, connection, repositories, services, close }`；`serve({ port, host, dataDir, open })`。
 - Consumes: `createSqliteRepositories`、`withTransaction`、`createHttpServer`。
 
 - [ ] **Step 1: 写失败测试**
@@ -2681,20 +2973,19 @@ Expected: FAIL。
 - [ ] **Step 3: 写 command.js**
 
 ```js
-import { REPOSITORY_METHODS, HTTP_COMMAND_METHODS } from '../../src/data/contracts.js';
+import { HTTP_COMMAND_METHODS } from '../../src/data/contracts.js';
+import { ValidationError } from '../../src/domain/errors.js';
 import { createTaskEvent } from '../../src/domain/task-event.js';
-
-const BLOCKED = new Set(['tasks.replaceAll', 'resources.replaceAll', 'tasks.exportAll', 'resources.exportAll']);
 
 export function createCommandHandler({ repositories, now = () => new Date().toISOString(), generateId }) {
   return async function handle({ repo, method, args }) {
     const key = `${repo}.${method}`;
-    if (BLOCKED.has(key) || !REPOSITORY_METHODS[repo]?.includes(method)) {
-      throw new Error(`不支持的仓储方法：${key}`);
+    if (!HTTP_COMMAND_METHODS.has(key)) {
+      throw new ValidationError(`不支持的仓储方法：${key}`);
     }
     const target = repositories[repo];
     if (target === undefined || typeof target[method] !== 'function') {
-      throw new Error(`不支持的仓储方法：${key}`);
+      throw new ValidationError(`不支持的仓储方法：${key}`);
     }
     if (key === 'tasks.deleteCategoryAndMoveTasks') {
       const [categoryId, destinationCategoryId, options = {}] = args;
@@ -2747,7 +3038,7 @@ import { BackupService } from '../src/services/backup-service.js';
 import { generateId } from '../src/shared/ids.js';
 
 export async function createServerApp({ dataDir, version = '1.10.0' }) {
-  const connection = await openDatabase({ dataDir });
+  const connection = await openDatabase({ dataDir, isServer: true });
   const repositories = createSqliteRepositories({ connection });
   const taskService = new TaskService(repositories.tasks);
   const subtaskService = new SubtaskService(taskService, repositories.tasks);
@@ -2789,8 +3080,10 @@ export async function createServerApp({ dataDir, version = '1.10.0' }) {
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { mkdirSync } from 'node:fs';
+import { spawn } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
+import { fileURLToPath } from 'node:url';
 
 import { createServerApp } from './app.js';
 import { acquireServerLock } from './storage/sqlite/lock.js';
@@ -2801,26 +3094,26 @@ function defaultDataDir() {
   return path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share'), 'worktodo');
 }
 
-async function serve(argv) {
-  const { values } = parseArgs({ args: argv, options: {
-    port: { type: 'string', default: '4317' },
-    host: { type: 'string', default: '127.0.0.1' },
-    'data-dir': { type: 'string' },
-    open: { type: 'boolean', default: false },
-  } });
-  if (!['127.0.0.1', 'localhost', '::1'].includes(values.host)) throw new Error('P1 只支持回环地址');
-  const dataDir = values['data-dir'] ?? process.env.WORKTODO_DATA_DIR ?? defaultDataDir();
-  mkdirSync(dataDir, { recursive: true });
-  const lock = acquireServerLock(dataDir);
+export async function serve({ port = '4317', host = '127.0.0.1', dataDir, open = false } = {}) {
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) throw new Error('P1 只支持回环地址');
+  const resolvedDataDir = dataDir ?? process.env.WORKTODO_DATA_DIR ?? defaultDataDir();
+  mkdirSync(resolvedDataDir, { recursive: true });
+  const lock = acquireServerLock(resolvedDataDir);
   let app;
   try {
-    app = await createServerApp({ dataDir });
+    app = await createServerApp({ dataDir: resolvedDataDir });
     await new Promise((resolve, reject) => {
       app.instance.server.once('error', reject);
-      app.instance.server.listen(Number(values.port), values.host === 'localhost' ? '127.0.0.1' : values.host, resolve);
+      app.instance.server.listen(Number(port), host === 'localhost' ? '127.0.0.1' : host, resolve);
     });
-    const { port } = app.instance.server.address();
-    process.stdout.write(`WORKTODO_LISTENING http://127.0.0.1:${port}/\n`);
+    const actualPort = app.instance.server.address().port;
+    const url = `http://127.0.0.1:${actualPort}/`;
+    process.stdout.write(`WORKTODO_LISTENING ${url}\n`);
+    if (open) {
+      const command = process.platform === 'win32' ? 'cmd' : process.platform === 'darwin' ? 'open' : 'xdg-open';
+      const args = process.platform === 'win32' ? ['/c', 'start', '', url] : [url];
+      spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
+    }
     await new Promise((resolve) => {
       const stop = async () => { await app.close(); lock.release(); resolve(); };
       process.once('SIGINT', stop);
@@ -2833,11 +3126,24 @@ async function serve(argv) {
   }
 }
 
-const [command, ...rest] = process.argv.slice(2);
-if (command === 'serve') await serve(rest);
-else {
-  process.stderr.write('用法：worktodo serve [--port 4317] [--host 127.0.0.1] [--data-dir <path>]\n');
-  process.exitCode = 2;
+const isMain = fileURLToPath(import.meta.url) === path.resolve(process.argv[1] ?? '');
+if (isMain) {
+  const [command, ...rest] = process.argv.slice(2);
+  if (command === 'serve') {
+    const { values } = parseArgs({ args: rest, options: {
+      port: { type: 'string', default: '4317' },
+      host: { type: 'string', default: '127.0.0.1' },
+      'data-dir': { type: 'string' },
+      open: { type: 'boolean', default: false },
+    } });
+    await serve({
+      port: values.port, host: values.host,
+      dataDir: values['data-dir'], open: values.open,
+    });
+  } else {
+    process.stderr.write('用法：worktodo serve [--port 4317] [--host 127.0.0.1] [--data-dir <path>]\n');
+    process.exitCode = 2;
+  }
 }
 ```
 
@@ -2919,10 +3225,13 @@ function fromBase64(value) {
   return bytes;
 }
 
-function encodeBlob(blob) {
-  return blob instanceof Blob
-    ? { __worktodoBlob: true, mimeType: blob.type, base64: toBase64(blob) }
-    : blob;
+async function encodeBlob(blob) {
+  if (!(blob instanceof Blob)) return blob;
+  return {
+    __worktodoBlob: true,
+    mimeType: blob.type,
+    base64: toBase64(await blob.arrayBuffer()),
+  };
 }
 
 function decodeBlob(value) {
@@ -2966,15 +3275,16 @@ export function createHttpRepositories({ baseUrl, fetchImpl = fetch, getConfig }
   function method(repo, name, transformArgs = (args) => args, transformResult = (value) => value) {
     return async (...args) => {
       const key = `${repo}.${name}`;
-      const result = await send({ repo, method: name, args: trimArgs(transformArgs(args)) });
+      const transformedArgs = await transformArgs(args);
+      const result = await send({ repo, method: name, args: trimArgs(transformedArgs) });
       const normalized = result === null && (NULLABLE_METHODS.has(key) || VOID_METHODS.has(key)) ? undefined : result;
       return transformResult(normalized);
     };
   }
 
   const resources = {
-    create: method('resources', 'create', ([resource]) => [{ ...resource, blob: encodeBlob(resource.blob) }], (result) => ({ ...result, blob: decodeBlob(result.blob) })),
-    update: method('resources', 'update', ([resource, revision]) => [{ ...resource, blob: encodeBlob(resource.blob) }, revision], (result) => ({ ...result, blob: decodeBlob(result.blob) })),
+    create: method('resources', 'create', async ([resource]) => [{ ...resource, blob: await encodeBlob(resource.blob) }], (result) => ({ ...result, blob: decodeBlob(result.blob) })),
+    update: method('resources', 'update', async ([resource, revision]) => [{ ...resource, blob: await encodeBlob(resource.blob) }, revision], (result) => ({ ...result, blob: decodeBlob(result.blob) })),
     get: method('resources', 'get', (args) => args, (result) => result === undefined ? undefined : ({ ...result, blob: decodeBlob(result.blob) })),
     list: method('resources', 'list'),
     attachTask: method('resources', 'attachTask'),
@@ -3133,8 +3443,18 @@ main().catch((error) => {
   console.error(error);
   const app = document.querySelector('.app');
   if (app !== null) app.hidden = false;
-  document.querySelector('#view-root').innerHTML = `<section class="view-section view-section--panel"><h2>工作台没有加载成功</h2><p>${error.message}</p><button type="button" id="retry-web">重试</button></section>`;
-  document.querySelector('#retry-web')?.addEventListener('click', () => location.reload());
+  const section = document.createElement('section');
+  section.className = 'view-section view-section--panel';
+  const heading = document.createElement('h2');
+  heading.textContent = '工作台没有加载成功';
+  const message = document.createElement('p');
+  message.textContent = error?.message ?? '请刷新页面重试。';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.textContent = '重试';
+  retry.addEventListener('click', () => location.reload());
+  section.append(heading, message, retry);
+  document.querySelector('#view-root')?.replaceChildren(section);
 });
 ```
 
@@ -3237,7 +3557,7 @@ test('快速新增、安排今天并完成', async ({ page, webApp }) => {
   await page.selectOption('#quick-add-date', 'today');
   await page.click('#quick-add button[type="submit"]');
   await expect(page.getByText('写周报')).toBeVisible();
-  await page.getByRole('button', { name: /完成任务/ }).first().click();
+  await page.getByRole('checkbox', { name: /^完成任务：/ }).first().click();
   await expect(page.getByText('已完成任务')).toBeVisible();
   expect(errors.filter((text) => text.includes('Content Security Policy'))).toEqual([]);
 });
@@ -3245,6 +3565,20 @@ test('快速新增、安排今天并完成', async ({ page, webApp }) => {
 test('隐藏路由回退到今日', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/week`);
   await expect(page.locator('#page-title')).toHaveText('今日工作');
+  await expect(page.locator('[data-route="week"]')).toBeHidden();
+  await expect(page.locator('[data-route="today"]')).toBeVisible();
+  await expect(page.locator('#view-root')).not.toBeEmpty();
+});
+
+test('Web 设置页只渲染分类与标签且无脚本错误', async ({ page, webApp }) => {
+  const pageErrors = [];
+  page.on('pageerror', (error) => pageErrors.push(error.message));
+  await page.goto(`${webApp.url}dashboard/#/settings`);
+  await expect(page.getByRole('heading', { name: '分类' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '标签' })).toBeVisible();
+  await expect(page.locator('#data-management')).toHaveCount(0);
+  await expect(page.locator('#clear-all-data')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
 });
 ```
 
@@ -3388,9 +3722,9 @@ export function defaultDataDir() {
   return path.join(process.env.XDG_DATA_HOME ?? path.join(os.homedir(), '.local', 'share'), 'worktodo');
 }
 
-export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR ?? defaultDataDir() } = {}) {
+export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR ?? defaultDataDir(), migrate = true } = {}) {
   mkdirSync(dataDir, { recursive: true });
-  const connection = await openDatabase({ dataDir });
+  const connection = await openDatabase({ dataDir, migrate });
   const repositories = createSqliteRepositories({ connection });
   const taskService = new TaskService(repositories.tasks);
   const subtaskService = new SubtaskService(taskService, repositories.tasks);
@@ -3425,6 +3759,7 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
 
 ```js
 #!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -3436,6 +3771,11 @@ import { runCommand } from './commands/index.js';
 const EXIT = { usage: 2, validation: 3, conflict: 4, internal: 5 };
 
 export async function runCli(argv, io = process) {
+  if (argv.includes('--version') || argv.includes('-v')) {
+    const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+    io.stdout.write(`${packageJson.version}\n`);
+    return 0;
+  }
   let parsed;
   try {
     parsed = parseArgv(argv);
@@ -3449,7 +3789,10 @@ export async function runCli(argv, io = process) {
   }
   let context;
   try {
-    context = createCliContext({ dataDir: parsed.options['data-dir'] });
+    context = parsed.command === 'serve' ? undefined : await createCliContext({
+      dataDir: parsed.options['data-dir'],
+      migrate: parsed.command !== 'doctor',
+    });
     const result = await runCommand(parsed, context, io);
     printResult(result, parsed.options.json === true, io);
     return 0;
@@ -3460,7 +3803,7 @@ export async function runCli(argv, io = process) {
     if (['ValidationError', 'TransitionError', 'ConstraintError'].includes(error?.name)) return EXIT.validation;
     return EXIT.internal;
   } finally {
-    context?.close();
+    context?.close?.();
   }
 }
 
@@ -3633,6 +3976,7 @@ export async function addCommand(parsed, context) {
 `list.js`：
 
 ```js
+import { UsageError } from '../args.js';
 import { toLocalDate } from '../../src/domain/dates.js';
 
 export async function listCommand(parsed, context) {
@@ -3640,11 +3984,11 @@ export async function listCommand(parsed, context) {
   const today = toLocalDate(new Date());
   const tasks = scope === 'today' ? await context.query.today(today)
     : scope === 'inbox' ? await context.query.inbox()
-    : scope === 'week' ? await context.query.week(today)
+    : scope === 'week' ? (await context.query.week(today)).tasks
     : scope === 'completed' ? await context.query.completed()
     : scope === 'trash' ? await context.query.trashed()
     : scope === 'all' ? await context.query.all()
-    : (() => { throw new Error(`未知列表：${scope}`); })();
+    : (() => { throw new UsageError(`未知列表：${scope}`); })();
   return tasks.map((task) => ({ id: task.id.slice(0, 8), title: task.title, lifecycle: task.lifecycle, scheduledDate: task.scheduledDate }));
 }
 ```
@@ -3768,6 +4112,7 @@ git commit -m "新增：CLI 核心任务命令"
 - Create: `cli/commands/import.js`
 - Create: `cli/commands/export.js`
 - Create: `cli/commands/doctor.js`
+- Create: `cli/commands/serve.js`
 - Modify: `cli/commands/index.js`
 - Test: `tests/cli/cli-backup-doctor.test.js`
 
@@ -3795,8 +4140,8 @@ test('import 扩展备份并 doctor 输出 schema', async () => {
   try {
     const backup = JSON.stringify({
       schemaVersion: 2, appVersion: '1.10.0', exportedAt: '2026-12-03T08:00:00.000Z',
-      tasks: [], categories: [], events: [], tags: [], recurringTemplates: [], resources: [],
-      settings: {}, metadata: {},
+      tasks: [], categories: [], events: [], tags: [], recurringTemplates: [],
+      resources: [], taskResources: [], resourceCopyWarnings: 0, settings: {},
     });
     const file = path.join(dataDir, 'backup.json');
     await writeFile(file, backup);
@@ -3805,6 +4150,21 @@ test('import 扩展备份并 doctor 输出 schema', async () => {
     out.stdout = '';
     assert.equal(await runCli(['doctor', '--json', '--data-dir', dataDir], io), 0);
     assert.equal(JSON.parse(out.stdout).schemaVersion, 1);
+  } finally {
+    await rm(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('服务器运行时拒绝导入', async () => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-'));
+  try {
+    const file = path.join(dataDir, 'backup.json');
+    await writeFile(file, '{}');
+    await writeFile(path.join(dataDir, 'server.lock'), JSON.stringify({
+      pid: process.pid, createdAt: '2026-12-03T08:00:00.000Z',
+    }));
+    const { io } = capture();
+    assert.equal(await runCli(['import', file, '--json', '--data-dir', dataDir], io), 2);
   } finally {
     await rm(dataDir, { recursive: true, force: true });
   }
@@ -3828,7 +4188,7 @@ export async function importCommand(parsed, context) {
   if (file === undefined) throw new UsageError('import 需要备份文件路径');
   if (isServerRunning(context.dataDir)) throw new UsageError('服务器正在运行，请先停止服务器再导入');
   const text = await readFile(file, 'utf8');
-  const mode = parsed.options.merge === true ? 'merge' : 'replace';
+  const mode = parsed.options.replace === true ? 'replace' : 'merge';
   return context.withTransaction(() => context.backupService.importBackup(text, mode));
 }
 ```
@@ -3844,7 +4204,7 @@ import { UsageError } from '../args.js';
 export async function exportCommand(parsed, context) {
   const file = parsed.positionals[0];
   if (file === undefined) throw new UsageError('export 需要输出文件路径');
-  const snapshot = await context.backupService.createBackup();
+  const snapshot = await context.withTransaction(() => context.backupService.createBackup(), 'DEFERRED');
   await writeFile(file, context.backupService.serializeBackup(snapshot), 'utf8');
   return { file, taskCount: snapshot.tasks.length };
 }
@@ -3877,9 +4237,24 @@ export async function doctorCommand(parsed, context) {
 }
 ```
 
-- [ ] **Step 6: 注册命令**
+- [ ] **Step 6: 注册命令与 serve**
 
-`cli/commands/index.js` 的 `COMMANDS` 增加 `import: importCommand, export: exportCommand, doctor: doctorCommand`。
+`cli/commands/serve.js`：
+
+```js
+import { serve } from '../../server/main.js';
+
+export async function serveCommand(parsed) {
+  return serve({
+    port: parsed.options.port ?? '4317',
+    host: parsed.options.host ?? '127.0.0.1',
+    dataDir: parsed.options['data-dir'],
+    open: parsed.options.open === true,
+  });
+}
+```
+
+`cli/commands/index.js` 的 `COMMANDS` 增加 `import: importCommand, export: exportCommand, doctor: doctorCommand, serve: serveCommand`。`runCli` 对 `serve` 不创建 CLI context（见 Task 17），避免与服务器争用 `server.lock` 和数据库连接。
 
 - [ ] **Step 7: 运行测试**
 
@@ -3889,7 +4264,7 @@ Expected: PASS。
 - [ ] **Step 8: 提交**
 
 ```bash
-git add cli/commands/import.js cli/commands/export.js cli/commands/doctor.js cli/commands/index.js tests/cli/cli-backup-doctor.test.js
+git add cli/commands/import.js cli/commands/export.js cli/commands/doctor.js cli/commands/serve.js cli/commands/index.js tests/cli/cli-backup-doctor.test.js
 git commit -m "新增：CLI 导入导出与诊断"
 ```
 
@@ -3913,7 +4288,7 @@ git commit -m "新增：CLI 导入导出与诊断"
 
 - [ ] **Step 1: 抽出共享 ZIP 构建器**
 
-把 `scripts/package.mjs` 中的 `crc32`、`createLocalHeader`、`createCentralHeader`、`createEndOfCentralDirectory` 原样移入 `scripts/zip.mjs`，导出：
+把 `scripts/package.mjs` 中的 `crc32`、`createLocalHeader`、`createCentralHeader`、`createEndOfCentralDirectory` 原样移入 `scripts/zip.mjs`，并把 `verify-package.mjs` 的 `findEndOfCentralDirectory`、`readZipEntries` 也抽到该模块导出：
 
 ```js
 export async function collectFiles(repoRoot, relativeDirectory) { /* 原 collectFiles，改为显式 repoRoot 参数 */ }
@@ -3936,6 +4311,8 @@ const entries = await Promise.all(files.map(async (name) => ({
 const bytes = await buildZip({ repoRoot, entries, outputPath: archivePath });
 console.log(`Created extension package: ${archivePath} (${bytes.toLocaleString('en-US')} bytes)`);
 ```
+
+`scripts/verify-package.mjs` 同时改为 `import { readZipEntries } from './zip.mjs';`，删除本地重复实现。
 
 - [ ] **Step 2: 写服务器包脚本**
 
@@ -3981,17 +4358,33 @@ console.log(`Created server package: ${outputPath} (${bytes.toLocaleString('en-U
 
 - [ ] **Step 3: 写服务器包校验脚本**
 
-`verify-server-package.mjs` 检查：
+`scripts/verify-server-package.mjs` 复用 `scripts/zip.mjs` 导出的 `readZipEntries`（从 `verify-package.mjs` 抽到共享模块）：
 
 ```js
-const required = ['package.json', 'cli/main.js', 'server/main.js', 'src/dashboard/index.html'];
-const forbidden = [/^tests\//, /^dist\//, /node_modules\//, /\.spec\.js$/];
-const pkg = JSON.parse(await readFile('package.json', 'utf8'));
-if (pkg.version !== manifest.version) throw new Error('服务器包版本不一致');
-if (pkg.devDependencies !== undefined) throw new Error('服务器包不能包含 devDependencies');
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { readZipEntries } from './zip.mjs';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const manifest = JSON.parse(await readFile(path.join(repoRoot, 'manifest.json'), 'utf8'));
+const archivePath = path.join(repoRoot, 'dist', `WorkTodo-Server-v${manifest.version}.zip`);
+const entries = readZipEntries(await readFile(archivePath));
+const names = new Set(entries.map(({ name }) => name));
+
+for (const required of ['package.json', 'cli/main.js', 'server/main.js', 'src/dashboard/index.html']) {
+  if (!names.has(required)) throw new Error(`服务器包缺少 ${required}`);
+}
+const forbidden = [...names].filter((name) => /^(tests|dist|node_modules)\//.test(name) || /\.spec\.js$/.test(name));
+if (forbidden.length > 0) throw new Error(`服务器包包含禁止条目：${forbidden.join(', ')}`);
+const outside = [...names].filter((name) => !/^(server|cli|mcp|src)\//.test(name)
+  && !['package.json', 'LICENSE', 'README.md'].includes(name));
+if (outside.length > 0) throw new Error(`服务器包包含 allowlist 之外的条目：${outside.join(', ')}`);
+console.log(`Server package verified: WorkTodo-Server-v${manifest.version}.zip (${entries.length} files)`);
 ```
 
-- [ ] **Step 3: 更新文档**
+- [ ] **Step 4: 更新文档**
 
 `AGENTS.md` 增加：
 
@@ -4012,19 +4405,21 @@ npm run cli -- add "写周报" --date today
 npm run cli -- list today
 ```
 
+并注明：Node 24 与 `node:sqlite` 在 UOS/ARM64 目标环境验证通过前，服务器包只作为开发预览，不列为可用发布物。
+
 `CONTEXT.md` 增加“多运行时边界”一段：扩展 IndexedDB 与服务器 SQLite 独立，只有备份 JSON 是共享契约。
 
 `docs/adr/0002-multi-runtime-architecture.md` 记录 D1-D30 中与运行时、存储、HTTP、发布相关的决策。
 
-- [ ] **Step 4: 运行打包与校验**
+- [ ] **Step 5: 运行打包与校验**
 
 Run: `npm run package:server && npm run verify:package:server && npm run package && npm run verify:package`
-Expected: PASS，两个包版本一致。
+Expected: PASS，两个包版本一致。服务器包在 UOS/ARM64 验证前只作为开发预览，不作为可用发布物。
 
-- [ ] **Step 5: 提交**
+- [ ] **Step 6: 提交**
 
 ```bash
-git add scripts/package-server.mjs scripts/verify-server-package.mjs AGENTS.md README.md CONTEXT.md docs/adr/0002-multi-runtime-architecture.md
+git add scripts/zip.mjs scripts/package.mjs scripts/package-server.mjs scripts/verify-server-package.mjs AGENTS.md README.md CONTEXT.md docs/adr/0002-multi-runtime-architecture.md
 git commit -m "构建：新增服务器包与多运行时文档"
 ```
 
@@ -4041,11 +4436,13 @@ git commit -m "构建：新增服务器包与多运行时文档"
 - [ ] **Step 1: 确认工作区与分支**
 
 Run: `git status --short && git branch --show-current && git worktree list`
-Expected: 工作区干净；若当前为 detached HEAD，创建功能分支：
+Expected: 工作区干净。若当前分支不是 `main` 也不是 `feature/multi-runtime-p1`，从当前提交创建功能分支：
 
 ```bash
 git switch -c feature/multi-runtime-p1
 ```
+
+若已存在该分支，执行 `git switch feature/multi-runtime-p1`；不要在其他工作树已检出的分支上直接开发。
 
 - [ ] **Step 2: 运行全量测试**
 
