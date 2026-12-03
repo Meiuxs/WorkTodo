@@ -252,6 +252,39 @@ test('done 完成待办任务并拒绝重复完成、回收站任务、revision 
   assert.equal(JSON.parse(doneTrashed.stderr).error.name, 'TransitionError');
 });
 
+test('非法 --expect-revision 在 done/start/postpone/trash 均退出 3 且不修改任务', async (t) => {
+  const dataDir = await makeDataDir(t);
+  const today = toLocalDate(new Date());
+  const tomorrow = addLocalDays(today, 1);
+  const created = JSON.parse((await runJson(dataDir, ['add', '校验任务', '--date', 'today'])).stdout).task;
+  const prefix = created.id.slice(0, 8);
+
+  const cases = [
+    ['done', prefix, '--expect-revision=abc'],
+    ['done', prefix, '--expect-revision=-1'],
+    ['start', prefix, '--expect-revision=abc'],
+    ['start', prefix, '--expect-revision=-1'],
+    ['postpone', prefix, tomorrow, '--expect-revision=abc'],
+    ['postpone', prefix, tomorrow, '--expect-revision=-1'],
+    ['trash', prefix, '--expect-revision=abc'],
+    ['trash', prefix, '--expect-revision=-1'],
+  ];
+  for (const args of cases) {
+    const result = await runJson(dataDir, args);
+    assert.equal(result.code, 3, `${args.join(' ')}: ${result.stderr}`);
+    assert.equal(result.stdout, '');
+    const payload = JSON.parse(result.stderr);
+    assert.equal(payload.error.name, 'ValidationError');
+    assert.match(payload.error.message, /expectedRevision 必须是非负整数/);
+
+    const shown = JSON.parse((await runJson(dataDir, ['show', prefix])).stdout).task;
+    assert.equal(shown.revision, 0);
+    assert.equal(shown.lifecycle, 'todo');
+    assert.equal(shown.scheduledDate, today);
+    assert.equal(shown.trashedAt, null);
+  }
+});
+
 test('done 完成重复任务时生成下一实例', async (t) => {
   const dataDir = await makeDataDir(t);
   const context = await createCliContext({ dataDir });
