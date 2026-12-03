@@ -1,6 +1,6 @@
 import { escapeHtml } from '../shared/ui.js';
 
-export function createResourcePicker({ dialog, resourceService, onChanged, onError }) {
+export function createResourcePicker({ dialog, resourceService, onChanged, onError, referenceFiles = true }) {
   const form = dialog.querySelector('[data-resource-form]');
   const type = dialog.querySelector('[data-resource-type]');
   const title = dialog.querySelector('[data-resource-title]');
@@ -23,7 +23,7 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
     dialog.querySelector('[data-resource-url-field]').hidden = !isUrl;
     dialog.querySelector('[data-resource-snippet-field]').hidden = !isSnippet;
     dialog.querySelector('[data-resource-file-field]').hidden = !isFile;
-    dialog.querySelector('[data-resource-copy-field]').hidden = !isFile;
+    dialog.querySelector('[data-resource-copy-field]').hidden = !isFile || !referenceFiles;
     url.required = isUrl;
     content.required = isSnippet;
     file.required = isFile;
@@ -90,7 +90,7 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
       if (type.value === 'file') {
         const selected = file.files?.[0];
         if (selected === undefined) throw new Error('请选择本地文件');
-        resource = await resourceService.createFile({ title: title.value, file: selected, note: note.value, saveCopy: saveCopy.checked });
+        resource = await resourceService.createFile({ title: title.value, file: selected, note: note.value, saveCopy: referenceFiles ? saveCopy.checked : true });
       }
       await resourceService.attach(taskId, resource.id);
       await onChanged?.();
@@ -109,6 +109,10 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
       submit.disabled = false;
     }
   });
+  if (!referenceFiles) {
+    saveCopy.checked = true;
+    saveCopy.disabled = true;
+  }
   updateTypeFields();
 
   return { openForTask };

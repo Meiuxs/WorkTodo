@@ -194,8 +194,11 @@ export function createSettingsView({
   backupService,
   onDataChanged = async () => {},
   onError = () => {},
+  capabilities = { settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
+  confirmAction = async () => false,
 }) {
   const dataController = new DataManagementController({ backupService });
+  const sections = new Set(capabilities.settingsSections);
   let categories = [];
 
   function dataStateMarkup(state) {
@@ -286,14 +289,17 @@ export function createSettingsView({
   async function render(signal) {
     categories = await taskService.listCategories();
     if (signal?.aborted) return;
-    const [metadataValue, settings] = await Promise.all([
+    const [metadataValue, settings, tags] = await Promise.all([
       settingsRepository.getMetadata(),
       settingsRepository.getSettings(),
+      sections.has('tags') ? tagService.list() : Promise.resolve([]),
     ]);
     if (signal?.aborted) return;
     const metadata = metadataValue ?? {};
     const selectedTheme = THEME_SETTINGS.includes(settings?.theme) ? settings.theme : 'system';
-    root.innerHTML = `<section class="view-section view-section--panel" aria-labelledby="appearance-heading">
+    const parts = [];
+    if (sections.has('appearance')) {
+      parts.push(`<section class="view-section view-section--panel" aria-labelledby="appearance-heading">
       <div class="section-heading">
         <div><h2 id="appearance-heading">外观</h2></div>
       </div>
@@ -305,8 +311,10 @@ export function createSettingsView({
         </select>
       </label>
       <p class="settings-help"><span>需要快速回顾操作方法？</span> <a href="../welcome/index.html" target="_blank" rel="noopener">重新查看使用说明</a></p>
-    </section>
-    <section class="view-section view-section--panel" aria-labelledby="data-management-heading">
+    </section>`);
+    }
+    if (sections.has('data')) {
+      parts.push(`<section class="view-section view-section--panel" aria-labelledby="data-management-heading">
       <div class="section-heading">
         <div><h2 id="data-management-heading">数据管理</h2><p>扩展卸载会清除本地数据。重要工作请定期导出 JSON 备份。</p></div>
         <span class="data-timestamp">最近导出：${metadata.lastExportedAt ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(metadata.lastExportedAt)) : '尚未导出'}</span>
@@ -324,8 +332,10 @@ export function createSettingsView({
           <div class="dialog-actions"><button value="cancel">取消</button><button class="button-danger" value="confirm" data-import-confirm-submit>确认导入</button></div>
         </form>
       </dialog>
-    </section>
-    <section class="view-section view-section--panel" id="category-management" aria-labelledby="category-heading">
+    </section>`);
+    }
+    if (sections.has('categories')) {
+      parts.push(`<section class="view-section view-section--panel" id="category-management" aria-labelledby="category-heading">
       <div class="section-heading">
         <div><h2 id="category-heading" tabindex="-1">分类</h2><p>删除分类时必须把任务迁移到未设置分类或其他分类，任务本身不会删除。</p></div>
       </div>
@@ -345,8 +355,22 @@ export function createSettingsView({
           <div class="dialog-actions"><button value="cancel">取消</button><button class="button-danger" value="confirm">删除并迁移</button></div>
         </form>
       </dialog>
-    </section>
-    <section class="view-section view-section--panel" aria-labelledby="shortcuts-heading">
+    </section>`);
+    }
+    if (sections.has('tags')) {
+      parts.push(`<section class="view-section view-section--panel" id="tag-management" aria-labelledby="tag-heading">
+      <div class="section-heading"><div><h2 id="tag-heading">标签</h2><p>删除标签会把任务上的该标签移除，任务本身不会删除。</p></div></div>
+      <form id="create-tag" class="category-create">
+        <label class="sr-only" for="new-tag">新标签名称</label>
+        <input id="new-tag" name="name" maxlength="100" placeholder="输入新标签名称……" required>
+        <button type="submit" class="button-primary">创建标签</button>
+      </form>
+      <p class="form-message" id="tag-message" role="alert"></p>
+      <ul class="tag-list">${tags.map((tag) => `<li><span>${escapeHtml(tag.name)}</span><button type="button" data-tag-delete="${escapeHtml(tag.id)}">删除</button></li>`).join('')}</ul>
+    </section>`);
+    }
+    if (sections.has('shortcuts')) {
+      parts.push(`<section class="view-section view-section--panel" aria-labelledby="shortcuts-heading">
       <div class="section-heading">
         <div><h2 id="shortcuts-heading">键盘快捷键</h2><p>焦点在输入框里时页面快捷键不生效；弹窗打开期间全局快捷键暂停。</p></div>
       </div>
@@ -362,8 +386,10 @@ export function createSettingsView({
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">P</kbd></th><td role="cell">在任务行上：循环优先级（无→低→中→高）</td></tr>
         </tbody>
       </table>
-    </section>
-    <section class="view-section view-section--danger" aria-labelledby="danger-zone-heading">
+    </section>`);
+    }
+    if (sections.has('danger')) {
+      parts.push(`<section class="view-section view-section--danger" aria-labelledby="danger-zone-heading">
       <div class="danger-zone">
         <div class="danger-zone__body">
           <h2 id="danger-zone-heading">危险区域</h2>
@@ -379,31 +405,35 @@ export function createSettingsView({
           <div class="dialog-actions"><button value="cancel">取消</button><button class="button-danger" value="confirm">清除所有数据</button></div>
         </form>
       </dialog>
-    </section>`;
+    </section>`);
+    }
+    root.innerHTML = parts.join('');
 
     const themeSelect = root.querySelector('[data-theme-setting]');
-    themeSelect.value = selectedTheme;
-    themeSelect.addEventListener('change', () => {
-      runViewAction(async () => {
-        const current = await settingsRepository.getSettings() ?? {};
-        const next = { ...current, theme: themeSelect.value };
-        try {
-          await settingsRepository.saveSettings(next);
-        } catch (error) {
-          themeSelect.value = THEME_SETTINGS.includes(current.theme) ? current.theme : 'system';
-          throw error;
-        }
-        applyTheme(next.theme);
-      }, { signal, onError });
-    });
+    if (themeSelect !== null) {
+      themeSelect.value = selectedTheme;
+      themeSelect.addEventListener('change', () => {
+        runViewAction(async () => {
+          const current = await settingsRepository.getSettings() ?? {};
+          const next = { ...current, theme: themeSelect.value };
+          try {
+            await settingsRepository.saveSettings(next);
+          } catch (error) {
+            themeSelect.value = THEME_SETTINGS.includes(current.theme) ? current.theme : 'system';
+            throw error;
+          }
+          applyTheme(next.theme);
+        }, { signal, onError });
+      });
+    }
     renderDataState(signal);
-    root.querySelector('#export-backup').addEventListener('click', () => {
+    root.querySelector('#export-backup')?.addEventListener('click', () => {
       runViewAction(() => exportBackup(signal), { signal, onError });
     });
-    root.querySelector('#export-csv').addEventListener('click', () => {
+    root.querySelector('#export-csv')?.addEventListener('click', () => {
       runViewAction(() => exportCsv(), { signal, onError });
     });
-    root.querySelector('#import-file').addEventListener('change', (event) => {
+    root.querySelector('#import-file')?.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (file === undefined) return;
       runViewAction(async () => {
@@ -415,12 +445,12 @@ export function createSettingsView({
     });
     const clearDialog = root.querySelector('#clear-all-dialog');
     const clearTrigger = root.querySelector('#clear-all-data');
-    clearTrigger.addEventListener('click', () => {
+    clearTrigger?.addEventListener('click', () => {
       clearDialog.showModal();
       // 规范 §4.5：默认焦点落在安全动作上。
       clearDialog.querySelector('[value="cancel"]')?.focus();
     });
-    clearDialog.addEventListener('close', () => {
+    clearDialog?.addEventListener('close', () => {
       // 规范 §4.5：关框后焦点回到触发它的控件。
       clearTrigger.focus();
       if (clearDialog.returnValue !== 'confirm') return;
@@ -439,126 +469,154 @@ export function createSettingsView({
         renderDataState(signal);
       }, { signal, onError });
     });
-    root.querySelector('#create-category').addEventListener('submit', (event) => {
-      event.preventDefault();
-      const input = event.currentTarget.elements.namedItem('name');
-      runViewAction(async () => {
-        try {
-          await taskService.createCategory(input.value);
-          await onDataChanged();
-          if (!signal?.aborted) await render(signal);
-        } catch (error) {
-          if (signal?.aborted) return;
-          root.querySelector('#category-message').textContent = error.message;
-          input.focus();
-        }
-      }, { signal, onError });
-    });
 
-    const deleteDialog = root.querySelector('#delete-category-dialog');
-    const list = root.querySelector('.category-list');
-    const categoryMessage = root.querySelector('#category-message');
+    if (sections.has('categories')) {
+      root.querySelector('#create-category').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const input = event.currentTarget.elements.namedItem('name');
+        runViewAction(async () => {
+          try {
+            await taskService.createCategory(input.value);
+            await onDataChanged();
+            if (!signal?.aborted) await render(signal);
+          } catch (error) {
+            if (signal?.aborted) return;
+            root.querySelector('#category-message').textContent = error.message;
+            input.focus();
+          }
+        }, { signal, onError });
+      });
 
-    /* 增删改后 .category-list 会整段重建，旧节点已经不在文档里；
-       焦点目标只能按分类 id 现取，取不到就退回创建输入框，不丢到 body。 */
-    function focusRowAction(categoryId, action) {
-      if (signal?.aborted) return;
-      const row = root.querySelector(`.category-list [data-category-id="${CSS.escape(categoryId)}"]`);
-      const target = row?.querySelector(`[data-category-action="${action}"]`);
-      (target ?? row ?? root.querySelector('#new-category'))?.focus();
-    }
+      const deleteDialog = root.querySelector('#delete-category-dialog');
+      const list = root.querySelector('.category-list');
+      const categoryMessage = root.querySelector('#category-message');
 
-    function startRename(row) {
-      const name = row.querySelector('.category-row__name').textContent;
-      row.outerHTML = categoryEditRow({ id: row.dataset.categoryId, name });
-      const input = root.querySelector('.category-row--editing input');
-      input?.focus();
-      input?.select();
-    }
-
-    function openDeleteDialog(categoryId) {
-      deleteDialog.dataset.categoryId = categoryId;
-      deleteDialog.querySelector('select').innerHTML = categoryOptions(categories, categoryId);
-      deleteDialog.querySelector('[data-delete-message]').textContent = '';
-      deleteDialog.showModal();
-      // 规范 §4.5：默认焦点落在安全动作上。
-      deleteDialog.querySelector('[value="cancel"]')?.focus();
-    }
-
-    deleteDialog.addEventListener('close', () => {
-      const categoryId = deleteDialog.dataset.categoryId;
-      if (deleteDialog.returnValue !== 'confirm') {
-        focusRowAction(categoryId, 'delete');
-        return;
+      /* 增删改后 .category-list 会整段重建，旧节点已经不在文档里；
+         焦点目标只能按分类 id 现取，取不到就退回创建输入框，不丢到 body。 */
+      function focusRowAction(categoryId, action) {
+        if (signal?.aborted) return;
+        const row = root.querySelector(`.category-list [data-category-id="${CSS.escape(categoryId)}"]`);
+        const target = row?.querySelector(`[data-category-action="${action}"]`);
+        (target ?? row ?? root.querySelector('#new-category'))?.focus();
       }
-      runViewAction(async () => {
-        try {
-          const destination = deleteDialog.querySelector('select').value || null;
-          await taskService.deleteCategory(categoryId, destination);
-          await renderCategoryList(signal);
-          if (signal?.aborted) return;
-          // 删掉的可能就是最后一个分类：没有分类时焦点回到创建输入框。
-          const nextRow = root.querySelector('.category-list [data-category-id]');
-          if (nextRow === null) root.querySelector('#new-category')?.focus();
-          else focusRowAction(nextRow.dataset.categoryId, 'rename');
-        } catch (error) {
-          if (signal?.aborted) return;
-          deleteDialog.querySelector('[data-delete-message]').textContent = error.message;
-          requestAnimationFrame(() => deleteDialog.showModal());
-        }
-      }, { signal, onError });
-    });
 
-    list.addEventListener('click', (event) => {
-      const button = event.target.closest('[data-category-action]');
-      if (button === null) return;
-      const row = button.closest('[data-category-id]');
-      const categoryId = row.dataset.categoryId;
-      const action = button.dataset.categoryAction;
-      if (action === 'rename') {
+      function startRename(row) {
+        const name = row.querySelector('.category-row__name').textContent;
+        row.outerHTML = categoryEditRow({ id: row.dataset.categoryId, name });
+        const input = root.querySelector('.category-row--editing input');
+        input?.focus();
+        input?.select();
+      }
+
+      function openDeleteDialog(categoryId) {
+        deleteDialog.dataset.categoryId = categoryId;
+        deleteDialog.querySelector('select').innerHTML = categoryOptions(categories, categoryId);
+        deleteDialog.querySelector('[data-delete-message]').textContent = '';
+        deleteDialog.showModal();
+        // 规范 §4.5：默认焦点落在安全动作上。
+        deleteDialog.querySelector('[value="cancel"]')?.focus();
+      }
+
+      deleteDialog.addEventListener('close', () => {
+        const categoryId = deleteDialog.dataset.categoryId;
+        if (deleteDialog.returnValue !== 'confirm') {
+          focusRowAction(categoryId, 'delete');
+          return;
+        }
+        runViewAction(async () => {
+          try {
+            const destination = deleteDialog.querySelector('select').value || null;
+            await taskService.deleteCategory(categoryId, destination);
+            await renderCategoryList(signal);
+            if (signal?.aborted) return;
+            // 删掉的可能就是最后一个分类：没有分类时焦点回到创建输入框。
+            const nextRow = root.querySelector('.category-list [data-category-id]');
+            if (nextRow === null) root.querySelector('#new-category')?.focus();
+            else focusRowAction(nextRow.dataset.categoryId, 'rename');
+          } catch (error) {
+            if (signal?.aborted) return;
+            deleteDialog.querySelector('[data-delete-message]').textContent = error.message;
+            requestAnimationFrame(() => deleteDialog.showModal());
+          }
+        }, { signal, onError });
+      });
+
+      list.addEventListener('click', (event) => {
+        const button = event.target.closest('[data-category-action]');
+        if (button === null) return;
+        const row = button.closest('[data-category-id]');
+        const categoryId = row.dataset.categoryId;
+        const action = button.dataset.categoryAction;
+        if (action === 'rename') {
+          categoryMessage.textContent = '';
+          startRename(row);
+          return;
+        }
+        // 取消：重取数据重画这一行就是"回到只读"，不需要另存临时值。
+        if (action === 'cancel') {
+          runViewAction(async () => {
+            await renderCategoryList(signal);
+            focusRowAction(categoryId, 'rename');
+          }, { signal, onError });
+          return;
+        }
         categoryMessage.textContent = '';
-        startRename(row);
-        return;
-      }
-      // 取消：重取数据重画这一行就是"回到只读"，不需要另存临时值。
-      if (action === 'cancel') {
+        openDeleteDialog(categoryId);
+      });
+
+      list.addEventListener('submit', (event) => {
+        const form = event.target.closest('.category-row--editing');
+        if (form === null) return;
+        event.preventDefault();
+        const input = form.elements.namedItem('name');
+        const categoryId = form.dataset.categoryId;
+        runViewAction(async () => {
+          try {
+            await taskService.renameCategory(categoryId, input.value);
+            await renderCategoryList(signal);
+            focusRowAction(categoryId, 'rename');
+          } catch (error) {
+            if (signal?.aborted) return;
+            categoryMessage.textContent = error.message;
+            input.focus();
+          }
+        }, { signal, onError });
+      });
+
+      list.addEventListener('keydown', (event) => {
+        if (event.key !== 'Escape') return;
+        const form = event.target.closest?.('.category-row--editing');
+        if (form == null) return;
+        const categoryId = form.dataset.categoryId;
         runViewAction(async () => {
           await renderCategoryList(signal);
           focusRowAction(categoryId, 'rename');
         }, { signal, onError });
-        return;
-      }
-      categoryMessage.textContent = '';
-      openDeleteDialog(categoryId);
-    });
+      });
+    }
 
-    list.addEventListener('submit', (event) => {
-      const form = event.target.closest('.category-row--editing');
-      if (form === null) return;
+    root.querySelector('#create-tag')?.addEventListener('submit', (event) => {
       event.preventDefault();
-      const input = form.elements.namedItem('name');
-      const categoryId = form.dataset.categoryId;
       runViewAction(async () => {
-        try {
-          await taskService.renameCategory(categoryId, input.value);
-          await renderCategoryList(signal);
-          focusRowAction(categoryId, 'rename');
-        } catch (error) {
-          if (signal?.aborted) return;
-          categoryMessage.textContent = error.message;
-          input.focus();
-        }
+        const input = root.querySelector('#new-tag');
+        await tagService.create(input.value);
+        input.value = '';
+        await render(signal);
       }, { signal, onError });
     });
 
-    list.addEventListener('keydown', (event) => {
-      if (event.key !== 'Escape') return;
-      const form = event.target.closest?.('.category-row--editing');
-      if (form == null) return;
-      const categoryId = form.dataset.categoryId;
+    root.querySelector('.tag-list')?.addEventListener('click', (event) => {
+      const id = event.target.closest('[data-tag-delete]')?.dataset.tagDelete;
+      if (id === undefined) return;
       runViewAction(async () => {
-        await renderCategoryList(signal);
-        focusRowAction(categoryId, 'rename');
+        const ok = await confirmAction({
+          title: '删除标签？',
+          message: '任务上的这个标签会被移除，任务本身不会删除。',
+          confirmLabel: '删除标签',
+        });
+        if (!ok) return;
+        await tagService.deleteAndDetach(id);
+        await render(signal);
       }, { signal, onError });
     });
   }

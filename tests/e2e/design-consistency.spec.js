@@ -83,7 +83,7 @@ test('设置页按数据优先级排列，初始不显示数据状态且分类�
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
   await expect.poll(() => dashboard.locator('#view-root > .view-section > .section-heading h2').allTextContents())
-    .toEqual(['外观', '数据管理', '分类', '键盘快捷键']);
+    .toEqual(['外观', '数据管理', '分类', '标签', '键盘快捷键']);
   await expect(dashboard.locator('#data-state .data-state')).toHaveCount(0);
   await expect(dashboard.locator('.category-list .empty-state__title')).toHaveText('还没有分类');
   await expect(dashboard.locator('.category-list .empty-state__text')).toHaveText('创建后可在任务编辑器中分配。');
@@ -98,14 +98,14 @@ test('设置页用分区面板组织，危险动作独立成最下方的危险�
   await dashboard.setViewportSize({ width: 1280, height: 1000 });
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
-  // 四块分区面板，顺序与信息优先级一致（规范 §4.13）。
-  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(4);
+  // 五块分区面板，顺序与信息优先级一致（规范 §4.13）。
+  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(5);
 
   // 危险动作不在数据管理区的动作排里，而是单独成块并排在页面最后。
   await expect(dashboard.locator('#data-management .button-danger')).toHaveCount(0);
   const sections = dashboard.locator('#view-root > .view-section');
-  await expect(sections).toHaveCount(5);
-  await expect(sections.nth(4)).toHaveClass(/view-section--danger/);
+  await expect(sections).toHaveCount(6);
+  await expect(sections.nth(5)).toHaveClass(/view-section--danger/);
   await expect(dashboard.locator('.danger-zone #clear-all-data')).toBeVisible();
 
   // 危险区域用珊瑚色边界圈出，与普通面板的 --line 边界不同色。
