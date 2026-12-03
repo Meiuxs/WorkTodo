@@ -48,6 +48,13 @@
 - 生成的压缩包解压后，在 Chromium 的扩展管理页开启"开发者模式"，选择"加载已解压的扩展程序"，指向解压目录即可安装。
 - 修改运行时代码或 `manifest.json` 后，先运行 `npm test`，再运行 `npm run package`。
 
+## 多运行时（P1）
+
+- 扩展运行时不依赖 Node、npm 或网络；服务器/CLI/MCP 要求 Node 24+，运行时零第三方依赖。
+- 服务器数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`。
+- HTTP 只监听回环地址；导入前必须停止服务器；目录备份导入要求 `--replace`。
+- 新增/修改服务端代码后，先运行 `npm test`，再运行 `npm run package:server` 与 `npm run verify:package:server`。
+
 ## 测试执行与隔离
 
 - 全量验证入口固定为 `npm test`：依次运行单元测试、共享环境 E2E 和并发冲突 E2E；不要以单独的 E2E 分组结果替代全量验证。

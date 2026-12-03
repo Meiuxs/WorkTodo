@@ -17,6 +17,20 @@ Windows 下 E2E 默认使用 Microsoft Edge。可通过 `PLAYWRIGHT_CHANNEL` 指
 
 测试证据见 `docs/testing/v1.0-test-matrix.md`，发布验收记录见 `docs/acceptance/v1.0-checklist.md`。
 
+## 本地 Web 与 CLI
+
+服务器、CLI 与 MCP 要求 Node.js 24+，运行时零第三方依赖。Web 工作台与 CLI 读写同一个服务器侧 SQLite 数据库：
+
+```bash
+npm run serve
+npm run cli -- add "写周报" --date today
+npm run cli -- list today
+```
+
+HTTP 只监听回环地址。扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
+
+> 注意：Node 24 与 `node:sqlite` 在 UOS/ARM64 目标环境验证通过前，服务器包只作为开发预览，不列为可用发布物。
+
 ## UI 设计规范
 
 - 设计规范：[WorkTodo v1.5 UX/UI 设计规范](docs/superpowers/designs/2026-09-17-worktodo-ui-design.md)。这里维护用户任务流、信息架构、视觉令牌、Popup、任务编辑抽屉、确认对话框、Toast、响应式和无障碍约束。
