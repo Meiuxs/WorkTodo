@@ -263,6 +263,9 @@ test('并发冲突时冲突面板可见且焦点落在载入最新版本', async
   await blockEditorAutosave(second);
   await dialog.getByLabel('任务名称').fill('本地修改');
   await first.getByRole('checkbox', { name: '完成任务' }).first().click();
+  // Toast 在服务 resolve 后显示，作为"完成已提交到 IndexedDB"的同步点。
+  // 否则 releaseEditorAutosave 可能先释放被阻塞的保存，冲突面板不会出现。
+  await expect(first.getByText('已完成任务')).toBeVisible();
   await releaseEditorAutosave(second);
 
   const reload = dialog.getByRole('button', { name: '载入最新版本' });

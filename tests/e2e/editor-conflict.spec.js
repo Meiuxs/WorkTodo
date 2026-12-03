@@ -49,6 +49,9 @@ test('两个 Dashboard 同时编辑同一 revision 时显示冲突并提供恢�
   await secondDialog.getByLabel('任务名称').fill('保留的本地修改');
 
   await first.getByRole('checkbox', { name: '完成任务' }).first().click();
+  // Toast 在服务 resolve 后显示，作为"完成已提交到 IndexedDB"的同步点。
+  // 否则 releaseEditorAutosave 可能先释放被阻塞的保存，冲突面板不会出现。
+  await expect(first.getByText('已完成任务')).toBeVisible();
   await releaseEditorAutosave(second);
 
   await expect(secondDialog.getByText('这个任务刚刚在另一个窗口更新过')).toBeVisible();
