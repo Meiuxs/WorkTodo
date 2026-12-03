@@ -10,7 +10,7 @@
     "package:server": "node scripts/package-server.mjs",
     "verify:package": "node scripts/verify-package.mjs",
     "verify:package:server": "node scripts/verify-server-package.mjs",
-    "check:syntax": "node scripts/check-syntax.mjs",
+    "check:syntax": "node scripts/check-inline-styles.mjs && node scripts/check-syntax.mjs",
     "test:unit": "node --test",
     "test:coverage": "node --test --experimental-test-coverage --test-coverage-lines=75 --test-coverage-branches=80 --test-coverage-functions=80",
     "check:quality": "npm run check:syntax && npm run test:coverage",
