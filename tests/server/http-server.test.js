@@ -42,12 +42,13 @@ function requestRaw({ host, port, path, method = 'GET', headers = {}, body }) {
   });
 }
 
-async function start({ commandHandler = async () => null } = {}) {
+async function start({ commandHandler = async () => null, limits } = {}) {
   const instance = createHttpServer({
     repositories: {},
     version: '1.10.0',
     staticRoot,
     commandHandler,
+    ...(limits === undefined ? {} : { limits }),
   });
   await new Promise((resolve) => instance.server.listen(0, '127.0.0.1', resolve));
   const { port } = instance.server.address();
@@ -67,6 +68,62 @@ function namedError(name, message) {
   error.name = name;
   return error;
 }
+
+// 真实连接的对端地址总是 127.0.0.1，无法覆盖 IPv6 / IPv4-mapped / 外部地址；
+// 这里用合成 request 事件直接驱动服务器回调，验证对端地址白名单。
+function fakeResponse() {
+  return {
+    headersSent: false,
+    statusCode: 0,
+    headers: {},
+    body: '',
+    writeHead(status, headers) {
+      this.statusCode = status;
+      this.headers = headers;
+      this.headersSent = true;
+    },
+    setHeader(name, value) { this.headers[name] = value; },
+    once() {},
+    end(body) { this.body = body ?? ''; },
+    destroy() { this.destroyed = true; },
+  };
+}
+
+async function emitFakeRequest(instance, remoteAddress, { method = 'GET', url = '/api/v1/config' } = {}) {
+  const port = instance.server.address().port;
+  const req = {
+    method,
+    url,
+    headers: { host: `127.0.0.1:${port}` },
+    socket: { remoteAddress },
+  };
+  const res = fakeResponse();
+  instance.server.emit('request', req, res);
+  await new Promise((resolve) => setImmediate(resolve));
+  return res;
+}
+
+test('对端地址白名单：只接受回环连接，先于任何路由（含免令牌的 config）', async () => {
+  const app = await start();
+  try {
+    for (const address of ['127.0.0.1', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1']) {
+      const res = await emitFakeRequest(app.instance, address);
+      assert.equal(res.statusCode, 200, `对端 ${address} 应被允许`);
+      assert.equal(JSON.parse(res.body).token, app.instance.token);
+    }
+
+    for (const address of ['192.168.1.10', '203.0.113.9', '::2', '::ffff:192.168.1.10', undefined]) {
+      const res = await emitFakeRequest(app.instance, address);
+      assert.equal(res.statusCode, 403, `对端 ${String(address)} 应被拒绝`);
+      const payload = JSON.parse(res.body);
+      assert.equal(payload.error.code, 'FORBIDDEN');
+      assert.equal(payload.error.message, '只接受回环连接');
+      assert.equal(res.body.includes(app.instance.token), false);
+    }
+  } finally {
+    await app.instance.close();
+  }
+});
 
 test('配置下发版本、令牌、缓存与安全头，且令牌不在其他路由泄漏', async () => {
   const app = await start();
@@ -98,6 +155,10 @@ test('配置下发版本、令牌、缓存与安全头，且令牌不在其他�
     const notFound = await requestUrl(`${app.base}/manifest.json`);
     assert.equal(notFound.status, 404);
     assert.equal(notFound.body.includes(token), false);
+
+    const postConfig = await requestUrl(`${app.base}/api/v1/config`, { method: 'POST' });
+    assert.equal(postConfig.status, 405);
+    assert.equal(postConfig.body.includes(token), false);
   } finally {
     await app.instance.close();
   }
@@ -382,6 +443,64 @@ test('请求体上限：非资料负载超过 1MB 拒绝，带资料标记的负
     });
     assert.equal(accepted.status, 200);
     assert.equal(seen.at(-1).args[0].blob instanceof Blob, true);
+  } finally {
+    await app.instance.close();
+  }
+});
+
+test('体积上限可注入：1MB 非资料与 32MB 总上限的边界用小负载验证', async () => {
+  const seen = [];
+  const app = await start({
+    commandHandler: async (command) => {
+      seen.push(command);
+      return null;
+    },
+    limits: { jsonBodyLimit: 128, bodyLimit: 512 },
+  });
+  try {
+    const plain = JSON.stringify({
+      repo: 'tasks',
+      method: 'list',
+      args: [],
+      padding: 'x'.repeat(200),
+    });
+    assert.ok(Buffer.byteLength(plain) > 128);
+    const nonBlob = await requestUrl(`${app.base}/api/v1/data`, {
+      method: 'POST',
+      headers: jsonHeaders(app.instance),
+      body: plain,
+    });
+    assert.equal(nonBlob.status, 413);
+    assert.equal(JSON.parse(nonBlob.body).error.code, 'TOO_LARGE');
+    assert.equal(seen.length, 0);
+
+    const smallBlobBody = JSON.stringify({
+      repo: 'resources',
+      method: 'create',
+      args: [{ blob: { __worktodoBlob: true, mimeType: 'text/plain', base64: 'A'.repeat(150) } }],
+    });
+    assert.ok(Buffer.byteLength(smallBlobBody) > 128);
+    assert.ok(Buffer.byteLength(smallBlobBody) < 512);
+    const blobAllowed = await requestUrl(`${app.base}/api/v1/data`, {
+      method: 'POST',
+      headers: jsonHeaders(app.instance),
+      body: smallBlobBody,
+    });
+    assert.equal(blobAllowed.status, 200);
+
+    const bigBlobBody = JSON.stringify({
+      repo: 'resources',
+      method: 'create',
+      args: [{ blob: { __worktodoBlob: true, mimeType: 'text/plain', base64: 'A'.repeat(800) } }],
+    });
+    assert.ok(Buffer.byteLength(bigBlobBody) > 512);
+    const overTotal = await requestUrl(`${app.base}/api/v1/data`, {
+      method: 'POST',
+      headers: jsonHeaders(app.instance),
+      body: bigBlobBody,
+    });
+    assert.equal(overTotal.status, 413);
+    assert.equal(JSON.parse(overTotal.body).error.code, 'TOO_LARGE');
   } finally {
     await app.instance.close();
   }

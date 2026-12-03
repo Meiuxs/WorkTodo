@@ -20,6 +20,8 @@ const BODY_LIMIT = 32 * 1024 * 1024;
 // 请求体以原始文本扫描资料标记，避免为 32MB 级的 base64 负载重复解析。
 const BLOB_MARKER = /"__worktodoBlob"\s*:\s*true/;
 const STATIC_MISSING_CODES = new Set(['ENOENT', 'EISDIR', 'ENOTDIR']);
+// 仅接受回环对端，避免以后被误绑定到非回环地址时，远端伪造 Host 读取 config 中的令牌。
+const LOOPBACK_PEERS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1', '::ffff:7f00:1']);
 
 function send(res, status, body, headers = {}) {
   res.writeHead(status, { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', ...headers });
@@ -57,8 +59,10 @@ function readBody(req, limit) {
         settled = true;
         const error = new Error('请求体过大');
         error.status = 413;
+        // 先暂停读取交由外层写 413，响应刷出后再销毁连接；
+        // 不在流内部 destroy，避免响应写到已销毁的 socket 上。
+        req.pause();
         reject(error);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
@@ -76,6 +80,10 @@ function readBody(req, limit) {
   });
 }
 
+function peerAllowed(address) {
+  return typeof address === 'string' && LOOPBACK_PEERS.has(address);
+}
+
 function hostAllowed(host, port) {
   return host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`;
 }
@@ -84,10 +92,12 @@ function originAllowed(origin, port) {
   return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` || origin === `http://[::1]:${port}`;
 }
 
-export function createHttpServer({ repositories, version, staticRoot, commandHandler }) {
+export function createHttpServer({ repositories, version, staticRoot, commandHandler, limits = {} }) {
   const token = randomBytes(32).toString('base64url');
   const rootDir = path.resolve(staticRoot);
   const rootPrefix = rootDir + path.sep;
+  const jsonBodyLimit = limits.jsonBodyLimit ?? JSON_BODY_LIMIT;
+  const bodyLimit = limits.bodyLimit ?? BODY_LIMIT;
   let listeningPort = null;
 
   async function handleCommand(req, res) {
@@ -104,7 +114,7 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
       return;
     }
 
-    const raw = await readBody(req, BODY_LIMIT);
+    const raw = await readBody(req, bodyLimit);
     let body;
     try {
       body = JSON.parse(raw);
@@ -112,7 +122,7 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
       json(res, 400, errorBody('VALIDATION', '请求体不是合法 JSON'));
       return;
     }
-    if (!BLOB_MARKER.test(raw) && Buffer.byteLength(raw) > JSON_BODY_LIMIT) {
+    if (!BLOB_MARKER.test(raw) && Buffer.byteLength(raw) > jsonBodyLimit) {
       json(res, 413, errorBody('TOO_LARGE', '不含资料副本的请求不能超过 1MB'));
       return;
     }
@@ -169,6 +179,10 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
 
   const server = createServer(async (req, res) => {
     try {
+      if (!peerAllowed(req.socket?.remoteAddress)) {
+        json(res, 403, errorBody('FORBIDDEN', '只接受回环连接'));
+        return;
+      }
       const port = listeningPort ?? server.address()?.port;
       const host = req.headers.host ?? '';
       if (!hostAllowed(host, port)) {
@@ -217,6 +231,15 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
         return;
       }
       const mapped = toHttpError(error);
+      if (mapped.status === 413) {
+        // 请求体未被读完：先让 413 响应刷出，再销毁连接，避免半开连接悬挂。
+        res.setHeader('Connection', 'close');
+        json(res, mapped.status, mapped.body);
+        if (req.complete !== true) {
+          res.once('finish', () => { req.destroy(); });
+        }
+        return;
+      }
       json(res, mapped.status, mapped.body);
     }
   });
