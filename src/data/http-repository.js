@@ -167,6 +167,7 @@ export function createHttpRepositories({ baseUrl, fetchImpl = fetch, getConfig }
         : result),
     ),
     listTaskIds: method('resources', 'listTaskIds'),
+    countsForTasks: method('resources', 'countsForTasks'),
     delete: method('resources', 'delete'),
   };
 

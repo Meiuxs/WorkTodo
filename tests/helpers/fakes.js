@@ -675,6 +675,14 @@ export class InMemoryResourceRepository {
       .map((item) => item.taskId);
   }
 
+  async countsForTasks() {
+    const counts = {};
+    for (const relation of this.#relations.values()) {
+      counts[relation.taskId] = (counts[relation.taskId] ?? 0) + 1;
+    }
+    return counts;
+  }
+
   async delete(id) {
     if (!this.#resources.has(id)) throw new ValidationError(`资料 ${id} 不存在`);
     this.#resources.delete(id);
