@@ -10,7 +10,7 @@ import { runCommand } from './commands/index.js';
 const EXIT = { usage: 2, validation: 3, conflict: 4, internal: 5 };
 const VALIDATION_ERRORS = new Set(['ValidationError', 'TransitionError', 'ConstraintError']);
 const INTERNAL_ERRORS = new Set(['BusyError', 'ServerRunningError', 'ConcurrentTransactionError']);
-const USAGE = '用法：worktodo <add|list|show|edit|search|done|start|postpone|cancel|restore|untrash|trash|import|export|serve|doctor> [选项]\n';
+const USAGE = '用法：worktodo <add|list|show|edit|search|done|start|postpone|cancel|restore|untrash|trash|import|export|mcp|serve|doctor> [选项]\n';
 
 export function exitCodeFor(error) {
   if (error?.name === 'UsageError') return EXIT.usage;
@@ -58,12 +58,14 @@ export async function runCli(argv, io = process) {
   }
   let context;
   try {
-    context = parsed.command === 'serve' ? undefined : await createCliContext({
+    // serve 与 mcp 自己管理数据目录与数据库连接，不能在命令层再打开一次。
+    context = ['serve', 'mcp'].includes(parsed.command) ? undefined : await createCliContext({
       dataDir: parsed.options['data-dir'],
       migrate: parsed.command !== 'doctor',
     });
     const result = await runCommand(parsed, context, io);
-    printResult(result, parsed.options.json === true, io);
+    // mcp 的 stdout 只允许协议行，不能把命令结果再打印一遍。
+    if (parsed.command !== 'mcp') printResult(result, parsed.options.json === true, io);
     return 0;
   } catch (error) {
     printError(error, parsed.options.json === true, io);

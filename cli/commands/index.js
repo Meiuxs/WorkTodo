@@ -14,6 +14,7 @@ import { importCommand } from './import.js';
 import { exportCommand } from './export.js';
 import { doctorCommand } from './doctor.js';
 import { serveCommand } from './serve.js';
+import { mcpCommand } from './mcp.js';
 import { UsageError } from '../args.js';
 
 const COMMANDS = {
@@ -21,6 +22,7 @@ const COMMANDS = {
   done: doneCommand, start: startCommand, postpone: postponeCommand, cancel: cancelCommand,
   restore: restoreCommand, untrash: untrashCommand, trash: trashCommand,
   import: importCommand, export: exportCommand, doctor: doctorCommand, serve: serveCommand,
+  mcp: mcpCommand,
 };
 
 export async function runCommand(parsed, context, io) {
