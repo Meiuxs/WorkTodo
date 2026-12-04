@@ -959,7 +959,7 @@ test('协议层内部异常返回 -32603', async () => {
 
 - [ ] **Step 2: 运行确认失败**
 
-Run: `node --test tests/mcp`
+Run: `node --test "tests/mcp/*.test.js"`
 Expected: FAIL（模块不存在）。
 
 - [ ] **Step 3: 实现协议**
@@ -1118,7 +1118,7 @@ export async function mcpCommand(parsed) {
 
 - [ ] **Step 4: 运行测试**
 
-Run: `node --test tests/mcp`
+Run: `node --test "tests/mcp/*.test.js"`
 Expected: PASS。
 
 - [ ] **Step 5: 提交**
@@ -1210,7 +1210,7 @@ git commit -m "新增：MCP 查询工具"
 - 工具：`create_task`、`update_task`、`start_task`、`complete_task`、`cancel_task`、`trash_task`、`restore_task`、`untrash_task`、`postpone_task`、`create_category`、`create_tag`。
 - `update_task` 缺少或非整数 `expectedRevision` → `isError: true`。
 - 冲突 → `isError: true`，文本含「已被其他编辑更新」，`structuredContent` 含最新任务与 `revision`。
-- 父任务有未完成子任务且未传 `force` → `isError: true` 并提示 `force`。
+- 父任务有未完成子任务（`complete_task`）或已完成子任务（`restore_task`）且未传 `force` → `isError: true` 并提示 `force`。
 
 - [ ] **Step 1: 写失败测试**
 
@@ -1220,7 +1220,7 @@ git commit -m "新增：MCP 查询工具"
 - `update_task` 改 `date/category/tags` 生效；
 - `complete_task` 不传 revision 也成功；重复任务完成后生成下一实例；
 - `restore_task` 父任务不带 `force` → `isError`，带 `force` 成功；
-- `create_category`/`create_tag` 重名时返回现有 `ValidationError` 文本。
+- `create_tag` 重名时返回现有 `ConstraintError` 文本；`create_category` 服务层允许重名（`categories` 表无名称唯一约束），测试按服务层实际行为断言，不额外加约束。
 
 - [ ] **Step 2: 实现**
 
