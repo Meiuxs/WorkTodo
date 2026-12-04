@@ -53,9 +53,9 @@
 - 扩展运行时不依赖 Node、npm 或网络；服务器、CLI 与 MCP 要求 Node 24+，运行时零第三方依赖。
 - 服务器数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`。
 - 服务器包包含 `server/`、`cli/`、`mcp/`、共享 `src/`、`LICENSE`、`README.md` 与最小化 `package.json`；扩展包仍只包含 `manifest.json` 与 `src/`。
-- stdio MCP 已提供：入口为 `worktodo mcp` 或 `node mcp/main.js`，提供查询与写入共 21 个工具。MCP 与 CLI 一样直接打开 SQLite，不经 HTTP；stdout 只输出协议消息，所有日志写 stderr。
+- stdio MCP 已提供：入口为 `worktodo mcp` 或 `node mcp/main.js`，提供查询与任务写入共 21 个工具，不提供导入、导出或清空数据。MCP 与 CLI 一样直接打开 SQLite，不经 HTTP；stdout 只输出协议消息，所有日志写 stderr。
 - 目录备份导入已提供：`worktodo export --dir <目录>` 与 `worktodo import <目录> --replace`；目录包含 `backup.json` 与 `blobs/`，目录导入会整库替换并强制要求 `--replace`。
-- HTTP 只监听回环地址。CLI 与 MCP 导入会直接改写 SQLite，执行前必须停止服务器；Web 端通过 HTTP 备份端点导入，服务器运行期间即可使用。
+- HTTP 只监听回环地址。CLI 导入会直接改写 SQLite，执行前必须停止服务器；MCP 不提供导入/导出/清空；Web 端通过 HTTP 备份端点导入，服务器运行期间即可使用。
 - 新增/修改服务端代码后，先运行 `npm test`，再运行 `npm run package:server` 与 `npm run verify:package:server`。
 
 ## 测试执行与隔离

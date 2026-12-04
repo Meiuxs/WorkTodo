@@ -4,12 +4,12 @@ WorkTodo 在保留 Manifest V3 扩展作为独立离线副本的前提下，新�
 
 ## Decision
 
-- **运行时与依赖**：扩展继续使用原生 HTML/CSS/JavaScript，运行时不依赖 Node、npm 或网络；服务器与 CLI 要求 Node.js 24+，运行时零第三方依赖；MCP 计划在 P2 提供并保持同样约束（D2、D8）。
+- **运行时与依赖**：扩展继续使用原生 HTML/CSS/JavaScript，运行时不依赖 Node、npm 或网络；服务器与 CLI 要求 Node.js 24+，运行时零第三方依赖；MCP 计划在 P2 提供并保持同样约束（D2、D8；P1 状态，见下文 P2/P3 落地记录）。
 - **存储边界**：服务器侧 SQLite 是 Web 与 CLI 的唯一数据源（P2 的 MCP 也接入同一数据源）；扩展 IndexedDB 是独立离线副本，两套存储通过备份 JSON 手工互通，不做实时同步或自动合并（D1、D6）。
 - **共享核心**：`src/` 下的领域层、应用服务与 Dashboard 视图被四种运行时复用；差异只存在于仓储实现与运行时适配层。仓储端口提供 IndexedDB、InMemory、SQLite、HTTP 四种适配器（D3、D7、D17）。
 - **进程模型**：CLI 与 MCP 在进程内直连 SQLite，不要求服务器常驻；HTTP 服务只绑定回环地址，启动时生成随机 token，并校验 Host、Origin、静态资源白名单与请求体上限（D4、D15、D16）。
-- **发布物**：扩展包只包含 `manifest.json` 与 `src/`；服务器包包含 `server/`、`cli/`、共享 `src/`、`LICENSE`、`README.md` 与最小化 `package.json`；P1 没有 `mcp/` 目录，打包脚本会跳过缺失目录。两个包的版本号以 `manifest.json` 为源，由校验脚本强制一致（D23）。
-- **数据迁移与导入**：服务器导入使用共享事务作用域，导入前必须停止服务器；当前导入只读取单个 JSON 备份文件，目录备份导入计划在 P3 提供，并会要求 `--replace`（D13、D28）。
+- **发布物**：扩展包只包含 `manifest.json` 与 `src/`；服务器包包含 `server/`、`cli/`、共享 `src/`、`LICENSE`、`README.md` 与最小化 `package.json`；P1 没有 `mcp/` 目录，打包脚本会跳过缺失目录（P1 状态，见下文 P2/P3 落地记录）。两个包的版本号以 `manifest.json` 为源，由校验脚本强制一致（D23）。
+- **数据迁移与导入**：服务器导入使用共享事务作用域，导入前必须停止服务器；当前导入只读取单个 JSON 备份文件，目录备份导入计划在 P3 提供，并会要求 `--replace`（D13、D28；P1 状态，见下文 P2/P3 落地记录）。
 - **前置门槛**：P1 在 UOS/ARM64 目标环境验证 Node 24 与 `node:sqlite` 可用之前，服务器包只作为开发预览，不列为可用发布物（D30）。
 
 ## Considered Options

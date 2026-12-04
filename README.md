@@ -56,7 +56,7 @@ stdio MCP 与 CLI 一样直接打开 SQLite，不经 HTTP。注册到 Claude Cod
 claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 ```
 
-仓库内也可用 `npm run mcp`，解压后的服务器包可使用 `node mcp/main.js` 或 `worktodo mcp`。配置客户端时请直接使用 `node mcp/main.js` 或 `worktodo mcp`，不要把 `npm run mcp` 当作客户端启动命令：npm 会向 stdout 打印横幅，污染协议流。MCP 进程的 stdout 只输出 JSON-RPC 协议消息，所有日志写 stderr，启动时不输出任何内容。
+仓库内也可用 `npm run mcp`；解压后的服务器包使用 `node mcp/main.js`。全局安装或 `npm link` 后可用 `worktodo mcp`。配置客户端时请直接使用 `node mcp/main.js` 或已安装后的 `worktodo mcp`，不要把 `npm run mcp` 当作客户端启动命令：npm 会向 stdout 打印横幅，污染协议流。MCP 进程的 stdout 只输出 JSON-RPC 协议消息，所有日志写 stderr，启动时不输出任何内容。
 
 工具清单（21 个）：
 
@@ -65,9 +65,12 @@ claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 
 `update_task` 必须携带 `expectedRevision`，避免静默覆盖用户编辑；状态推进工具的 `expectedRevision` 可省略，省略时读取最新 revision，但仍可能因并发写入返回冲突。冲突返回 `isError: true`，内容包含最新任务、最新 revision 与重试说明。`complete_task` 的 `force` 用于确认级联完成未完成子任务，`restore_task` 的 `force` 用于确认级联恢复已完成子任务。
 
-### 导入前停止服务器
+### 导入方式与服务器状态
 
-CLI 与 MCP 的导入会直接改写 SQLite，执行前必须停止服务器；Web 端导入通过 HTTP 备份端点执行，不需要停止服务器。HTTP 只监听回环地址。
+- CLI 导入会直接改写 SQLite，执行前必须停止服务器。
+- MCP 与 CLI 一样直连 SQLite，但只提供查询与任务写入工具，不提供导入、导出或清空数据。
+- Web 端导入通过服务器 HTTP 备份端点执行，服务器运行期间即可使用。
+- HTTP 只监听回环地址。
 
 > 注意：Node 24 与 `node:sqlite` 在 UOS/ARM64 目标环境验证通过前，服务器包只作为开发预览，不列为可用发布物。
 
