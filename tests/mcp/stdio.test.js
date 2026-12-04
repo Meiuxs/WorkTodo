@@ -50,7 +50,9 @@ function assertProtocolOutput(stdout) {
   assert.equal(messages[0].id, 1);
   assert.equal(messages[0].result.protocolVersion, '2025-11-25');
   assert.deepEqual(messages[0].result.capabilities, { tools: { listChanged: false } });
-  assert.deepEqual(messages[1], { jsonrpc: '2.0', id: 2, result: { tools: [] } });
+  assert.equal(messages[1].id, 2);
+  assert.equal(messages[1].result.tools.length, 10);
+  assert.ok(messages[1].result.tools.some((tool) => tool.name === 'list_today'));
 }
 
 test('node mcp/main.js 通过 stdio 输出两行合法 JSON 并以 0 退出', async (t) => {

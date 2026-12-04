@@ -39,7 +39,9 @@ test('startMcpServer 从输入流读取两行并输出两行合法 JSON', async 
   assert.deepEqual(messages[0].result.serverInfo, { name: 'worktodo', version: '1.11.0' });
   assert.equal(messages[0].id, 1);
   assert.equal(messages[0].result.protocolVersion, '2025-06-18');
-  assert.deepEqual(messages[1], { jsonrpc: '2.0', id: 2, result: { tools: [] } });
+  assert.equal(messages[1].id, 2);
+  assert.equal(messages[1].result.tools.length, 10);
+  assert.ok(messages[1].result.tools.some((tool) => tool.name === 'list_today'));
 });
 
 test('startMcpServer 忽略空行并对非法 JSON 返回 -32700', async (t) => {
