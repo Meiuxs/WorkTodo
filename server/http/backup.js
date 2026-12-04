@@ -23,10 +23,12 @@ export function createBackupHandler({ backupService, queue, withTransaction }) {
         return withTransaction(() => backupService.importBackup(body.text, body.mode), 'IMMEDIATE');
       }
       if (action === 'export') {
+        // createBackup 会写 lastExportedAt 元数据；DEFERRED 先取读快照再升级写锁，
+        // 跨进程并发写入时会直接 SQLITE_BUSY_SNAPSHOT，busy_timeout 无法等待。
         return withTransaction(async () => {
           const snapshot = await backupService.createBackup();
           return backupService.serializeBackup(snapshot);
-        }, 'DEFERRED');
+        }, 'IMMEDIATE');
       }
       return withTransaction(() => backupService.clearAllData(), 'IMMEDIATE');
     });

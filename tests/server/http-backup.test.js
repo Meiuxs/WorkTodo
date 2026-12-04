@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createServerApp } from '../../server/app.js';
+import { createBackupHandler } from '../../server/http/backup.js';
+import { createSerialQueue } from '../../server/http/serial-queue.js';
 
 const NOW = '2026-12-03T08:00:00.000Z';
 const TODAY = '2026-12-03';
@@ -237,4 +239,32 @@ test('未知备份操作返回 404，非 POST 返回 405，非 JSON 返回 415',
   } finally {
     await stopApp(started);
   }
+});
+
+test('备份事务模式：export 与写入操作为 IMMEDIATE，preview 仍为 DEFERRED', async () => {
+  const modes = [];
+  const withTransaction = async (fn, mode) => {
+    modes.push(mode);
+    return fn();
+  };
+  const backupService = {
+    previewImport: async () => ({ taskCount: 0 }),
+    importBackup: async () => ({ taskCount: 0 }),
+    createBackup: async () => ({ schemaVersion: 2 }),
+    serializeBackup: () => '{}',
+    clearAllData: async () => undefined,
+  };
+  const handler = createBackupHandler({
+    backupService,
+    queue: createSerialQueue(),
+    withTransaction,
+  });
+
+  await handler('preview', { text: '{}' });
+  await handler('import', { text: '{}', mode: 'merge' });
+  await handler('export');
+  await handler('clear', {});
+
+  // export 会写 lastExportedAt；DEFERRED 的读快照升级写锁在并发写入下无法等待。
+  assert.deepEqual(modes, ['DEFERRED', 'IMMEDIATE', 'IMMEDIATE', 'IMMEDIATE']);
 });
