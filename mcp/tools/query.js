@@ -1,4 +1,4 @@
-import { startOfMonth, toLocalDate } from '../../src/domain/dates.js';
+import { assertLocalDate, startOfMonth, startOfWeek, toLocalDate } from '../../src/domain/dates.js';
 import { ValidationError } from '../../src/domain/errors.js';
 
 function todayLocalDate() {
@@ -16,11 +16,21 @@ function emptySchema(properties = {}, required = []) {
 
 const DATE_PROPERTY = { type: 'string', description: '本地日期，格式 YYYY-MM-DD，缺省为今天' };
 
+function assertOptionalLocalDate(value, fieldName) {
+  if (value === undefined) return;
+  assertLocalDate(value, fieldName);
+}
+
+function requireNonEmptyString(value, message) {
+  if (typeof value !== 'string' || value.trim() === '') throw new ValidationError(message);
+  return value.trim();
+}
+
 function tasksSummary(prefix, count) {
   return count === 0 ? `${prefix}没有任务` : `${prefix}有 ${count} 个任务`;
 }
 
-// 工具只做查询与结果整形，业务校验（例如日期格式、任务不存在）仍交给服务层，
+// 工具只做查询与结果整形；参数缺失、类型错误和业务校验都抛 ValidationError，
 // 由协议层统一转换为 isError 响应，避免两处错误语义漂移。
 export function createQueryTools({ services }) {
   function listTodayTool() {
@@ -29,10 +39,13 @@ export function createQueryTools({ services }) {
       description: '列出今天需要处理的任务，包含今天到期和已经逾期的任务',
       inputSchema: emptySchema({ date: DATE_PROPERTY }),
       async handler(params = {}) {
-        const date = params.date ?? todayLocalDate();
+        assertOptionalLocalDate(params.date, '查询日期');
+        const today = todayLocalDate();
+        const date = params.date ?? today;
         const tasks = await services.query.today(date);
+        const prefix = date === today ? `今天（${date}）` : `该日（${date}）`;
         return {
-          text: tasksSummary(`今天（${date}）`, tasks.length),
+          text: tasksSummary(prefix, tasks.length),
           structuredContent: { date, tasks },
         };
       },
@@ -60,12 +73,15 @@ export function createQueryTools({ services }) {
       description: '列出指定日期所在自然周（周一至周日）安排的任务',
       inputSchema: emptySchema({ date: DATE_PROPERTY }),
       async handler(params = {}) {
-        const date = params.date ?? todayLocalDate();
+        assertOptionalLocalDate(params.date, '周查询日期');
+        const today = todayLocalDate();
+        const date = params.date ?? today;
         const { startDate, endDate, tasks } = await services.query.week(date);
+        const prefix = startDate === startOfWeek(today)
+          ? `本周（${startDate} 至 ${endDate}）`
+          : `该周（${startDate} 至 ${endDate}）`;
         return {
-          text: tasks.length === 0
-            ? `本周（${startDate} 至 ${endDate}）没有任务`
-            : `本周（${startDate} 至 ${endDate}）有 ${tasks.length} 个任务`,
+          text: tasksSummary(prefix, tasks.length),
           structuredContent: { startDate, endDate, tasks },
         };
       },
@@ -81,14 +97,18 @@ export function createQueryTools({ services }) {
         to: { type: 'string', description: '完成日期上限，格式 YYYY-MM-DD，缺省为今天' },
       }),
       async handler(params = {}) {
+        assertOptionalLocalDate(params.from, '完成日期下限');
+        assertOptionalLocalDate(params.to, '完成日期上限');
         const today = todayLocalDate();
         const from = params.from ?? startOfMonth(today);
         const to = params.to ?? today;
         const tasks = await services.query.completed({ completedFrom: from, completedTo: to });
+        const isCurrentMonth = from === startOfMonth(today) && to === today;
+        const prefix = isCurrentMonth ? '本月' : `该区间（${from} 至 ${to}）`;
         return {
           text: tasks.length === 0
-            ? `没有已完成任务（${from} 至 ${to}）`
-            : `完成 ${tasks.length} 个任务（${from} 至 ${to}）`,
+            ? `${prefix}没有已完成任务`
+            : `${prefix}完成 ${tasks.length} 个任务`,
           structuredContent: { from, to, tasks },
         };
       },
@@ -103,7 +123,7 @@ export function createQueryTools({ services }) {
         query: { type: 'string', description: '搜索关键词' },
       }, ['query']),
       async handler(params = {}) {
-        const query = params.query ?? '';
+        const query = requireNonEmptyString(params.query, 'search_tasks 需要非空关键词');
         const tasks = await services.query.search({ text: query });
         return {
           text: tasks.length === 0
@@ -123,7 +143,8 @@ export function createQueryTools({ services }) {
         id: { type: 'string', description: '任务 ID' },
       }, ['id']),
       async handler(params = {}) {
-        const task = await services.taskService.getTask(params.id);
+        const id = requireNonEmptyString(params.id, 'get_task 需要任务 ID');
+        const task = await services.taskService.getTask(id);
         return {
           text: `任务：${task.title}`,
           structuredContent: { task },
@@ -140,7 +161,7 @@ export function createQueryTools({ services }) {
         parentId: { type: 'string', description: '父任务 ID' },
       }, ['parentId']),
       async handler(params = {}) {
-        const parentId = params.parentId;
+        const parentId = requireNonEmptyString(params.parentId, 'list_subtasks 需要父任务 ID');
         const grouped = await services.query.subtasksByParent([parentId]);
         const tasks = grouped.get(parentId) ?? [];
         return {
@@ -194,12 +215,12 @@ export function createQueryTools({ services }) {
         date: DATE_PROPERTY,
       }),
       async handler(params = {}) {
-        const period = params.period ?? 'month';
-        const date = params.date ?? todayLocalDate();
+        assertOptionalLocalDate(params.date, '总结日期');
+        const period = params.period === undefined ? 'month' : params.period;
         if (period !== 'week' && period !== 'month') {
-          // 与日期参数一致，交给调用方看到明确的参数错误；协议层会包成 isError。
           throw new ValidationError('period 必须是 week 或 month');
         }
+        const date = params.date ?? todayLocalDate();
         const summary = period === 'week'
           ? await services.summaryService.weekly(date)
           : await services.summaryService.monthly(date);

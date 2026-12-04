@@ -7,7 +7,14 @@ import test from 'node:test';
 import { createCliContext } from '../../cli/context.js';
 import { createMcpServer } from '../../mcp/protocol.js';
 import { createTools } from '../../mcp/tools.js';
-import { addLocalDays, endOfMonth, startOfMonth, toLocalDate } from '../../src/domain/dates.js';
+import {
+  addLocalDays,
+  endOfMonth,
+  endOfWeek,
+  startOfMonth,
+  startOfWeek,
+  toLocalDate,
+} from '../../src/domain/dates.js';
 
 const INITIALIZE = {
   jsonrpc: '2.0',
@@ -156,9 +163,8 @@ test('get_summary 的 week 与 month 分别返回范围文本与统计', async (
   const week = await toolByName(context, 'get_summary').handler({ period: 'week' });
   assert.equal(week.structuredContent.kind, 'week');
   assert.equal(week.structuredContent.title, '本周总结');
-  assert.match(week.structuredContent.rangeText, /^\d{4}-\d{2}-\d{2} 至 \d{4}-\d{2}-\d{2}$/);
-  assert.equal(typeof week.structuredContent.stats.completedCount, 'number');
-  assert.ok(week.structuredContent.stats.completedCount >= 1);
+  assert.equal(week.structuredContent.rangeText, `${startOfWeek(today)} 至 ${endOfWeek(today)}`);
+  assert.equal(week.structuredContent.stats.completedCount, 1);
   assert.ok(Object.hasOwn(week.structuredContent.stats, 'completionRate'));
   assert.equal(week.text, week.structuredContent.text);
 
@@ -200,6 +206,87 @@ test('list_week、list_completed、list_categories、list_tags 返回约定的�
   const tags = await toolByName(context, 'list_tags').handler();
   assert.deepEqual(tags.structuredContent.tags.map((item) => item.id), [tag.id]);
   assert.equal(tags.text, '共有 1 个标签');
+});
+
+test('search_tasks 拒绝空关键词且不返回任务列表', async (t) => {
+  const context = await createContext(t);
+  await createTask(context, { title: '不应被返回的任务' });
+  const harness = createHarness(context);
+  await harness.server.handleMessage(INITIALIZE);
+
+  for (const args of [{}, { query: '   ' }, { query: null }]) {
+    const result = await callTool(harness, 'search_tasks', args);
+    assert.equal(result.isError, true);
+    assert.match(result.content[0].text, /非空关键词/);
+    assert.equal(Object.hasOwn(result, 'structuredContent'), false);
+  }
+});
+
+test('必填参数缺失或类型错误时返回中文 isError', async (t) => {
+  const context = await createContext(t);
+  const harness = createHarness(context);
+  await harness.server.handleMessage(INITIALIZE);
+
+  const cases = [
+    ['get_task', {}, /任务 ID/],
+    ['get_task', { id: '   ' }, /任务 ID/],
+    ['list_subtasks', {}, /父任务 ID/],
+    ['list_subtasks', { parentId: 42 }, /父任务 ID/],
+  ];
+  for (const [name, args, expected] of cases) {
+    const result = await callTool(harness, name, args);
+    assert.equal(result.isError, true, `${name} 应返回 isError`);
+    assert.match(result.content[0].text, expected);
+    assert.equal(Object.hasOwn(result, 'structuredContent'), false);
+  }
+});
+
+test('日期与 period 非法时返回中文 isError', async (t) => {
+  const context = await createContext(t);
+  const harness = createHarness(context);
+  await harness.server.handleMessage(INITIALIZE);
+
+  const cases = [
+    ['list_today', { date: '2026-13-01' }, /查询日期 不是有效日期/],
+    ['list_week', { date: null }, /周查询日期 必须是 YYYY-MM-DD/],
+    ['list_completed', { from: '2026-02-30' }, /完成日期下限 不是有效日期/],
+    ['list_completed', { to: 20261204 }, /完成日期上限 必须是 YYYY-MM-DD/],
+    ['get_summary', { period: null }, /period 必须是 week 或 month/],
+    ['get_summary', { period: 'year' }, /period 必须是 week 或 month/],
+  ];
+  for (const [name, args, expected] of cases) {
+    const result = await callTool(harness, name, args);
+    assert.equal(result.isError, true, `${name} 应返回 isError`);
+    assert.match(result.content[0].text, expected);
+  }
+});
+
+test('list_completed 缺省为本月首日至今天', async (t) => {
+  const context = await createContext(t);
+  const today = toLocalDate(new Date());
+  const created = await createTask(context, { title: '本月完成', scheduledDate: today });
+  await context.taskService.complete(created.id, created.revision);
+
+  const result = await toolByName(context, 'list_completed').handler({});
+
+  assert.equal(result.structuredContent.from, startOfMonth(today));
+  assert.equal(result.structuredContent.to, today);
+  assert.deepEqual(idsOf(result.structuredContent.tasks), [created.id]);
+  assert.equal(result.text, '本月完成 1 个任务');
+});
+
+test('显式传入非今天日期时使用该日、该周与该区间文案', async (t) => {
+  const context = await createContext(t);
+  const date = '2025-01-02';
+
+  const day = await toolByName(context, 'list_today').handler({ date });
+  assert.equal(day.text, `该日（${date}）没有任务`);
+
+  const week = await toolByName(context, 'list_week').handler({ date });
+  assert.equal(week.text, `该周（${startOfWeek(date)} 至 ${endOfWeek(date)}）没有任务`);
+
+  const completed = await toolByName(context, 'list_completed').handler({ from: '2025-01-01', to: '2025-01-31' });
+  assert.equal(completed.text, '该区间（2025-01-01 至 2025-01-31）没有已完成任务');
 });
 
 test('tools/list 暴露 10 个定义完整的查询工具', async () => {
