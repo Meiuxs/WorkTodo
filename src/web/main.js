@@ -68,10 +68,10 @@ async function main() {
       capabilities: {
         referenceFiles: false,
         badges: false,
-        resources: false,
+        resources: true,
         welcome: false,
         serverData: true,
-        views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'all', 'completed', 'trash', 'history', 'settings'],
+        views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'resources', 'all', 'completed', 'trash', 'history', 'settings'],
         settingsSections: ['appearance', 'categories', 'tags', 'shortcuts'],
       },
     },
