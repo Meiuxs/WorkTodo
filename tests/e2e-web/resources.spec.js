@@ -23,6 +23,9 @@ test('Web 上传文件资料时强制保存副本且不显示选择项', async (
   });
   await dialog.getByRole('button', { name: '保存资料' }).click();
   await expect(page.getByText('规格文件', { exact: true })).toBeVisible();
+  // 只断言标题无法证明强制副本：卡片类型必须标出「已保存副本」。
+  await expect(page.locator('[data-resource-id]').filter({ hasText: '规格文件' }))
+    .toContainText('本地文件 · 已保存副本');
 });
 
 test('Web 任务行显示资料计数', async ({ page, webApp }) => {
