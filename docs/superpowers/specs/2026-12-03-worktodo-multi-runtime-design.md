@@ -706,7 +706,8 @@ claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 
 - `worktodo import backup.json`：按扩展兼容 JSON 处理，不恢复文件副本，支持 `--merge` 与 `--replace`。
 - `worktodo import <dir>`：读取目录内的 `backup.json` 与 `blobs/`，要求显式 `--replace`；P1 不为目录备份实现 merge，避免「元数据已合并、副本只合并一半」。
-- **两种导入都要求服务器停止**：存在存活 `server.lock` 时拒绝执行。`replaceAll` 没有 revision 校验，服务器运行时导入会静默覆盖并发编辑。
+- Web 端导入由服务器进程内执行，不要求为导入停止服务器；服务器使用外层 `BEGIN IMMEDIATE` 事务完成导入，提交前其他进程的写入会等待或按重试策略返回忙碌错误。
+- CLI/MCP 直接打开数据库的导入仍必须在服务器停止时执行。Web 导入期间请避免用 CLI/MCP 写同一数据目录；跨进程写入无法由服务器的 HTTP 串行队列协调。
 - 服务器侧导入用外层 `withTransaction` 包裹任务、资料、设置与索引写入，保证崩溃原子性；扩展侧保持现有补偿回滚。
 - 迁移路径：扩展「设置 → 导出备份」→ `worktodo import <file> --replace`。
 - 导入过程复用 `BackupService.validateBackup` 与现有 merge/replace 逻辑；目录导入在验证后由服务器侧补充 Blob 并调用 `ResourceRepository.replaceAll`。

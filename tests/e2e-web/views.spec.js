@@ -9,12 +9,12 @@ test('Web 导航暴露周/月/工作记录且路由可直达', async ({ page, we
   await expect(page.locator('#page-title')).toHaveText('工作记录');
 });
 
-test('Web 设置页显示外观与快捷键，且不显示数据管理', async ({ page, webApp }) => {
+test('Web 设置页显示外观、快捷键与数据管理', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/settings`);
   await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
-  await expect(page.locator('#data-management')).toHaveCount(0);
-  await expect(page.locator('#clear-all-data')).toHaveCount(0);
+  await expect(page.locator('#data-management')).toBeVisible();
+  await expect(page.locator('#clear-all-data')).toBeVisible();
   await expect(page.locator('a[href*="welcome"]')).toHaveCount(0);
 });
 

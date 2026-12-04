@@ -24,7 +24,7 @@ test('未知路由回退到今日', async ({ page, webApp }) => {
   await expect(page.locator('#view-root')).not.toBeEmpty();
 });
 
-test('Web 设置页渲染分类、标签、外观与快捷键且无脚本错误', async ({ page, webApp }) => {
+test('Web 设置页渲染分类、标签、外观、快捷键与数据管理且无脚本错误', async ({ page, webApp }) => {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(`${webApp.url}dashboard/#/settings`);
@@ -32,8 +32,8 @@ test('Web 设置页渲染分类、标签、外观与快捷键且无脚本错误'
   await expect(page.getByRole('heading', { name: '分类' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '标签' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
-  await expect(page.locator('#data-management')).toHaveCount(0);
-  await expect(page.locator('#clear-all-data')).toHaveCount(0);
+  await expect(page.locator('#data-management')).toBeVisible();
+  await expect(page.locator('#clear-all-data')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 

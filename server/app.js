@@ -4,6 +4,8 @@ import { openDatabase, withTransaction } from './storage/sqlite/connection.js';
 import { createSqliteRepositories } from './storage/sqlite/index.js';
 import { createHttpServer } from './http/server.js';
 import { createCommandHandler } from './http/command.js';
+import { createBackupHandler } from './http/backup.js';
+import { createSerialQueue } from './http/serial-queue.js';
 import { TaskService } from '../src/services/task-service.js';
 import { SubtaskService } from '../src/services/subtask-service.js';
 import { RecurringService } from '../src/services/recurring-service.js';
@@ -54,16 +56,24 @@ export async function createServerApp({ dataDir, version = '1.10.0' }) {
       repositories,
       withTransaction: (fn, mode) => withTransaction(connection, fn, mode),
     };
+    const queue = createSerialQueue();
     const commandHandler = createCommandHandler({
       repositories,
       generateId,
       now: () => new Date().toISOString(),
+      queue,
+    });
+    const backupHandler = createBackupHandler({
+      backupService: services.backupService,
+      queue,
+      withTransaction: services.withTransaction,
     });
     const instance = createHttpServer({
       repositories,
       version,
       staticRoot: fileURLToPath(new URL('../src/', import.meta.url)),
       commandHandler,
+      backupHandler,
     });
 
     let closed = false;

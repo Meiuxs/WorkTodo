@@ -92,7 +92,7 @@ function originAllowed(origin, port) {
   return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` || origin === `http://[::1]:${port}`;
 }
 
-export function createHttpServer({ repositories, version, staticRoot, commandHandler, limits = {} }) {
+export function createHttpServer({ repositories, version, staticRoot, commandHandler, backupHandler, limits = {} }) {
   const token = randomBytes(32).toString('base64url');
   const rootDir = path.resolve(staticRoot);
   const rootPrefix = rootDir + path.sep;
@@ -218,6 +218,56 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
       }
       if (pathname === '/api/v1/data') {
         await handleCommand(req, res);
+        return;
+      }
+      // 备份路由必须位于通用 GET/HEAD 拦截之前，否则 POST 会先被 405 拒绝。
+      if (pathname === '/api/v1/backup/export') {
+        if (req.method !== 'GET') {
+          json(res, 405, errorBody('METHOD', '只支持 GET'));
+          return;
+        }
+        if (req.headers['x-worktodo-token'] !== token) {
+          json(res, 401, errorBody('UNAUTHORIZED', '令牌无效'));
+          return;
+        }
+        const payload = await backupHandler('export');
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="worktodo-backup.json"',
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.end(payload);
+        return;
+      }
+      if (pathname.startsWith('/api/v1/backup/')) {
+        const action = pathname.slice('/api/v1/backup/'.length);
+        if (!['preview', 'import', 'clear'].includes(action)) {
+          json(res, 404, errorBody('NOT_FOUND', '未知备份操作'));
+          return;
+        }
+        if (req.method !== 'POST') {
+          json(res, 405, errorBody('METHOD', '只支持 POST'));
+          return;
+        }
+        if (req.headers['x-worktodo-token'] !== token) {
+          json(res, 401, errorBody('UNAUTHORIZED', '令牌无效'));
+          return;
+        }
+        if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+          json(res, 415, errorBody('CONTENT_TYPE', '需要 application/json'));
+          return;
+        }
+        const raw = await readBody(req, bodyLimit);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          json(res, 400, errorBody('VALIDATION', '请求体不是合法 JSON'));
+          return;
+        }
+        const result = await backupHandler(action, body);
+        json(res, 200, { ok: true, result: result ?? null });
         return;
       }
       if (req.method !== 'GET' && req.method !== 'HEAD') {

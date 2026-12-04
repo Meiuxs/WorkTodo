@@ -297,6 +297,9 @@ export function createSettingsView({
     if (signal?.aborted) return;
     const metadata = metadataValue ?? {};
     const selectedTheme = THEME_SETTINGS.includes(settings?.theme) ? settings.theme : 'system';
+    const dataDescription = capabilities.serverData
+      ? '数据保存在服务器数据目录；删除该目录会丢失数据。扩展与本工作台不自动同步。'
+      : '扩展卸载会清除本地数据。重要工作请定期导出 JSON 备份。';
     const parts = [];
     if (sections.has('appearance')) {
       parts.push(`<section class="view-section view-section--panel" aria-labelledby="appearance-heading">
@@ -316,12 +319,12 @@ export function createSettingsView({
     if (sections.has('data')) {
       parts.push(`<section class="view-section view-section--panel" aria-labelledby="data-management-heading">
       <div class="section-heading">
-        <div><h2 id="data-management-heading">数据管理</h2><p>扩展卸载会清除本地数据。重要工作请定期导出 JSON 备份。</p></div>
+        <div><h2 id="data-management-heading">数据管理</h2><p>${dataDescription}</p></div>
         <span class="data-timestamp">最近导出：${metadata.lastExportedAt ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(metadata.lastExportedAt)) : '尚未导出'}</span>
       </div>
       <div class="data-actions" id="data-management">
         <button type="button" id="export-backup" class="button-primary">导出 JSON 备份</button>
-        <button type="button" id="export-csv" class="button-secondary">导出 CSV</button>
+        ${csvService !== null ? '<button type="button" id="export-csv" class="button-secondary">导出 CSV</button>' : ''}
         <label class="button-secondary file-picker">选择导入文件<input id="import-file" type="file" accept="application/json,.json"></label>
       </div>
       <div id="data-state"></div>

@@ -869,3 +869,110 @@ test('清除所有数据在未注入资源仓库时同样可用', async () => {
     restoreChrome();
   }
 });
+
+test('资源冲突按 revision 或 updatedAt 变化判断，相同版本与时间不冲突', async () => {
+  const unchanged = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [],
+    resourceCopyWarnings: 0,
+  });
+  const unchangedHarness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [],
+  });
+  try {
+    const preview = await unchangedHarness.backup.previewImport(JSON.stringify(unchanged));
+    assert.deepEqual(preview.conflicts.filter(({ entity }) => entity === 'resources'), []);
+  } finally {
+    unchangedHarness.restoreChrome();
+  }
+
+  for (const incomingResource of [
+    { ...BASE_RESOURCE, revision: 1 },
+    { ...BASE_RESOURCE, updatedAt: LATER },
+  ]) {
+    const incoming = backupFile({
+      resources: [incomingResource],
+      taskResources: [],
+      resourceCopyWarnings: 0,
+    });
+    const harness = createBackupServiceWithResources({
+      storage: new InMemoryStorageArea(),
+      resources: [BASE_RESOURCE],
+      taskResources: [],
+    });
+    try {
+      const preview = await harness.backup.previewImport(JSON.stringify(incoming));
+      const merged = await harness.backup.importBackup(JSON.stringify(incoming), 'merge');
+      const resourceConflicts = (result) => result.conflicts
+        .filter(({ entity }) => entity === 'resources')
+        .map(({ entity, id, local, incoming: value }) => ({
+          entity,
+          id,
+          localRevision: local.revision,
+          localUpdatedAt: local.updatedAt,
+          incomingRevision: value.revision,
+          incomingUpdatedAt: value.updatedAt,
+        }));
+
+      const expected = [{
+        entity: 'resources',
+        id: RESOURCE_ID,
+        localRevision: 0,
+        localUpdatedAt: NOW,
+        incomingRevision: incomingResource.revision,
+        incomingUpdatedAt: incomingResource.updatedAt,
+      }];
+      assert.deepEqual(resourceConflicts(preview), expected);
+      assert.deepEqual(resourceConflicts(merged), expected);
+    } finally {
+      harness.restoreChrome();
+    }
+  }
+});
+
+test('taskResources 关联新增与删除逐条产生冲突，相同关联不冲突', async () => {
+  const localLink = { taskId: SAME_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incomingLink = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incoming = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [incomingLink],
+    resourceCopyWarnings: 0,
+  });
+  const harness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [localLink],
+  });
+  try {
+    const preview = await harness.backup.previewImport(JSON.stringify(incoming));
+    const merged = await harness.backup.importBackup(JSON.stringify(incoming), 'merge');
+    const relationConflicts = (result) => result.conflicts
+      .filter(({ entity }) => entity === 'taskResources')
+      .map(({ id, local, incoming: value }) => ({ id, local, incoming: value }))
+      .sort((left, right) => left.id.localeCompare(right.id));
+
+    const expected = [
+      { id: `${OTHER_ID}:${RESOURCE_ID}`, local: null, incoming: incomingLink },
+      { id: `${SAME_ID}:${RESOURCE_ID}`, local: localLink, incoming: null },
+    ].sort((left, right) => left.id.localeCompare(right.id));
+    assert.deepEqual(relationConflicts(preview), expected);
+    assert.deepEqual(relationConflicts(merged), expected);
+  } finally {
+    harness.restoreChrome();
+  }
+
+  const sameLink = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const sameHarness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [sameLink],
+  });
+  try {
+    const preview = await sameHarness.backup.previewImport(JSON.stringify(incoming));
+    assert.deepEqual(preview.conflicts.filter(({ entity }) => entity === 'taskResources'), []);
+  } finally {
+    sameHarness.restoreChrome();
+  }
+});

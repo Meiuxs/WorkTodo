@@ -269,6 +269,53 @@ function conflictsFor(entity, localItems, incomingItems) {
     }));
 }
 
+/* 资料同 ID 不再一律算冲突：只有 revision 或 updatedAt 真正变化时才报告，
+   避免重复导入同一份备份时把每条资料都标成冲突。 */
+function resourceConflicts(localItems, incomingItems) {
+  const incomingById = new Map(incomingItems.map((item) => [item.id, item]));
+  return localItems
+    .filter((item) => {
+      const incoming = incomingById.get(item.id);
+      return incoming !== undefined
+        && (item.revision !== incoming.revision || item.updatedAt !== incoming.updatedAt);
+    })
+    .map((item) => ({
+      entity: 'resources',
+      id: item.id,
+      local: item,
+      incoming: incomingById.get(item.id),
+    }));
+}
+
+function relationKey(item) {
+  return `${item.taskId}:${item.resourceId}`;
+}
+
+function sameRelation(local, incoming) {
+  return local.position === incoming.position && local.createdAt === incoming.createdAt;
+}
+
+/* 任务与资料的关联按 (taskId, resourceId) 逐条比较：新增、删除或位置/建立时间
+   变化都计入冲突，缺的一侧用 null 明确表达。 */
+function relationConflicts(localItems, incomingItems) {
+  const localByKey = new Map(localItems.map((item) => [relationKey(item), item]));
+  const incomingByKey = new Map(incomingItems.map((item) => [relationKey(item), item]));
+  const keys = [...new Set([...localByKey.keys(), ...incomingByKey.keys()])];
+  const conflicts = [];
+  for (const key of keys) {
+    const local = localByKey.get(key);
+    const incoming = incomingByKey.get(key);
+    if (local !== undefined && incoming !== undefined && sameRelation(local, incoming)) continue;
+    conflicts.push({
+      entity: 'taskResources',
+      id: key,
+      local: local ?? null,
+      incoming: incoming ?? null,
+    });
+  }
+  return conflicts;
+}
+
 function allConflicts(current, backup) {
   return [
     ...conflictsFor('tasks', current.tasks, backup.tasks),
@@ -276,7 +323,8 @@ function allConflicts(current, backup) {
     ...conflictsFor('events', current.events, backup.events),
     ...conflictsFor('tags', current.tags ?? [], backup.tags),
     ...conflictsFor('recurringTemplates', current.recurringTemplates ?? [], backup.recurringTemplates),
-    ...conflictsFor('resources', current.resources ?? [], backup.resources ?? []),
+    ...resourceConflicts(current.resources ?? [], backup.resources ?? []),
+    ...relationConflicts(current.taskResources ?? [], backup.taskResources ?? []),
   ];
 }
 
@@ -404,7 +452,11 @@ export class BackupService {
     const currentResources = this.#resourceRepository?.exportAll
       ? await this.#resourceRepository.exportAll()
       : { resources: [], taskResources: [] };
-    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
+    const conflicts = allConflicts({
+      ...current,
+      resources: currentResources.resources,
+      taskResources: currentResources.taskResources,
+    }, backup);
     return importResult(backup, conflicts);
   }
 
@@ -457,7 +509,11 @@ export class BackupService {
       ? await this.#resourceRepository.exportAll({ includeBlobs: true })
       : { resources: [], taskResources: [] };
     const previousMetadata = await this.#settingsRepository.getMetadata();
-    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
+    const conflicts = allConflicts({
+      ...current,
+      resources: currentResources.resources,
+      taskResources: currentResources.taskResources,
+    }, backup);
     const snapshot = {
       tasks: mergeById(current.tasks, backup.tasks, 'updatedAt'),
       categories: mergeById(current.categories, backup.categories, 'updatedAt'),
