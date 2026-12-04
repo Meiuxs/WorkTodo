@@ -194,7 +194,7 @@ export function createSettingsView({
   backupService,
   onDataChanged = async () => {},
   onError = () => {},
-  capabilities = { settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
+  capabilities = { welcome: false, serverData: false, settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
   confirmAction = async () => false,
 }) {
   const dataController = new DataManagementController({ backupService });
@@ -310,7 +310,7 @@ export function createSettingsView({
           <option value="dark">深色</option>
         </select>
       </label>
-      <p class="settings-help"><span>需要快速回顾操作方法？</span> <a href="../welcome/index.html" target="_blank" rel="noopener">重新查看使用说明</a></p>
+      ${capabilities.welcome ? '<p class="settings-help"><span>需要快速回顾操作方法？</span> <a href="../welcome/index.html" target="_blank" rel="noopener">重新查看使用说明</a></p>' : ''}
     </section>`);
     }
     if (sections.has('data')) {

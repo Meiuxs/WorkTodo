@@ -308,11 +308,14 @@ export function mountDashboard({ services, runtime }) {
       confirmAction,
     }),
   };
-  const navBadges = createNavBadges({
-    container: document.querySelector('.sidebar'),
-    query,
-    today: () => toLocalDate(new Date()),
-  });
+  // 能力位未启用时不做角标查询：Web 端每次渲染都要走 HTTP，没必要为隐藏入口取数。
+  const navBadges = capabilities.badges
+    ? createNavBadges({
+      container: document.querySelector('.sidebar'),
+      query,
+      today: () => toLocalDate(new Date()),
+    })
+    : { refresh() {} };
   controller = new DashboardController({
     views,
     taskService,

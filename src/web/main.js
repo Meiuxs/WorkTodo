@@ -70,8 +70,9 @@ async function main() {
         badges: false,
         resources: false,
         welcome: false,
-        views: ['today', 'inbox', 'all', 'completed', 'trash', 'settings'],
-        settingsSections: ['categories', 'tags'],
+        serverData: true,
+        views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'all', 'completed', 'trash', 'history', 'settings'],
+        settingsSections: ['appearance', 'categories', 'tags', 'shortcuts'],
       },
     },
   });
