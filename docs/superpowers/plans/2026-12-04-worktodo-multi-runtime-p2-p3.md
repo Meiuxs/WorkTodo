@@ -888,7 +888,7 @@ export async function importDirectoryBackup({ sourceDir, backupService, withTran
 
 `cli/commands/export.js`：`parsed.options.dir` 存在时，在检查 positional 之前调用 `exportDirectoryBackup({ targetDir: parsed.options.dir, backupService: context.backupService, withTransaction: context.withTransaction })`，返回 `{ dir, fileCount, taskCount }`。
 
-`cli/commands/import.js`：先 `stat(parsed.positionals[0])`；是目录时要求 `parsed.options.replace === true`（否则 `UsageError`），仍先做 `isServerRunning(context.dataDir)` 检查，然后调用 `importDirectoryBackup({ sourceDir, backupService: context.backupService, withTransaction: context.withTransaction })`，结果附带 `missingBlobs`。文件路径保持现有 JSON 导入逻辑。
+`cli/commands/import.js`：先 `stat(parsed.positionals[0])`；是目录时要求 `parsed.options.replace === true`（否则 `ValidationError`，退出码 3，与 `restore --force` 一致），仍先做 `isServerRunning(context.dataDir)` 检查，然后调用 `importDirectoryBackup({ sourceDir, backupService: context.backupService, withTransaction: context.withTransaction })`，结果附带 `missingBlobs`。文件路径保持现有 JSON 导入逻辑。
 
 - [ ] **Step 6: 运行测试**
 
