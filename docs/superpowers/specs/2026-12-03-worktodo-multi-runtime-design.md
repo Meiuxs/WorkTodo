@@ -68,7 +68,7 @@ WorkTodo 目前是一个 Manifest V3 浏览器扩展：界面在 Popup 与 Dashb
 3. **业务规则只有一份。** `src/domain/` 与 `src/services/` 被四种运行时复用；差异只存在于仓储实现与运行时适配。
 4. **扩展是独立离线副本。** 扩展不依赖服务器；两端通过备份 JSON 手工迁移，界面必须明确说明这一点。
 5. **默认安全。** 只监听回环地址、启动即生成 token、严格校验来源与 Host、静态资源白名单、请求体限额。
-6. **导入必须可恢复。** 服务器导入在单一写事务内完成，且导入前必须停止服务器，避免覆盖并发编辑。
+6. **导入必须可恢复。** 服务器导入在单一写事务内完成；CLI 与目录导入执行前必须停止服务器，避免覆盖并发编辑；Web 导入通过服务器 HTTP 备份端点在运行中执行（见 §12.1）。
 
 ## 4. 架构总览
 
@@ -717,7 +717,7 @@ claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 
 - 扩展兼容 JSON 继续由 `BackupService.createBackup()` 生成；扩展侧保持现状。
 - 服务器导出的任务、资料元数据、设置与 `resource_blobs` 在同一个只读事务内读取，确保来自同一时刻；目录备份在同一事务内复制 `blobs/`。`backup()` 只用于迁移前的整库快照，不用于日常导出。
-- 目录备份包含文件副本时，`resourceCopyWarnings` 必须为 0；扩展兼容 JSON 才按 `storageMode === 'copy'` 计数。
+- 目录备份包含全部文件副本时，`resourceCopyWarnings` 必须为 0；`storageMode = "copy"` 但服务器上没有 Blob 的资料按缺失数计入 `resourceCopyWarnings`，导入侧再以 `missingBlobs` 列出具体资料。扩展兼容 JSON 仍按 `storageMode === 'copy'` 计数。
 - `previewImport` 的冲突检测纳入资源（按 ID、revision、关联关系），不能只比较任务。
 - 目录导出使用临时目录 + 原子重命名；资源 ID 必须匹配安全字符集（建议 UUID），解析后的路径必须位于 `blobs/` 内，文件名不得由用户标题派生。
 
