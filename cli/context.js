@@ -2,6 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensurePrivateDirectory } from '../server/storage/data-dir.js';
+import { readPackageVersion } from '../server/runtime/version.js';
 import { openDatabase, withTransaction } from '../server/storage/sqlite/connection.js';
 import { createSqliteRepositories } from '../server/storage/sqlite/index.js';
 import { TaskService } from '../src/services/task-service.js';
@@ -52,7 +53,7 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
     backupService: new BackupService(repositories.tasks, {
       settingsRepository: repositories.settings,
       resourceRepository: repositories.resources,
-      appVersion: '1.10.0',
+      appVersion: readPackageVersion(),
     }),
     withTransaction: (fn, mode) => withTransaction(connection, fn, mode),
     // DatabaseSync.close() 重复调用会抛 ERR_INVALID_STATE；Task 18 的命令

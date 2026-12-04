@@ -1,6 +1,6 @@
-# 多运行时架构：扩展、Web 与 CLI（MCP 为 P2 规划）
+# 多运行时架构：扩展、Web、CLI 与 MCP
 
-WorkTodo 在保留 Manifest V3 扩展作为独立离线副本的前提下，新增本地 Web 工作台与 CLI；stdio MCP 计划在 P2 提供。服务器侧以单个 SQLite 文件作为唯一数据源，Web 与 CLI 共享同一套领域与应用服务；HTTP 只作为 Web 工作台的内部传输层，不承诺对外稳定契约。扩展的 IndexedDB 与服务器 SQLite 互不自动同步，只有备份 JSON 是共享契约。此决策对应设计文档中的 D1-D8、D14-D17、D19-D23、D28 与 D30。
+WorkTodo 在保留 Manifest V3 扩展作为独立离线副本的前提下，新增本地 Web 工作台与 CLI；stdio MCP 在 P2/P3 追加提供。服务器侧以单个 SQLite 文件作为唯一数据源，Web 与 CLI 共享同一套领域与应用服务；HTTP 只作为 Web 工作台的内部传输层，不承诺对外稳定契约。扩展的 IndexedDB 与服务器 SQLite 互不自动同步，只有备份 JSON 是共享契约。此决策对应设计文档中的 D1-D8、D14-D17、D19-D23、D28 与 D30。
 
 ## Decision
 
@@ -28,3 +28,13 @@ WorkTodo 在保留 Manifest V3 扩展作为独立离线副本的前提下，新�
 - 服务器数据目录、锁文件与迁移流程成为运维边界：导入前停机、单实例锁与有界写入重试必须由测试覆盖。
 - 共享 Dashboard 视图要求运行时能力位显式化，Web 端与扩展端的视图、资料和徽标差异不能靠隐式全局对象区分。
 - 在 UOS/ARM64 验证完成前，服务器包只能以开发预览身份出现，发布记录不得把它列为可用发布物。
+
+## P2/P3 落地记录
+
+P2/P3 在 P1 决策之上完成以下实现；与上文冲突处，以本节为准。
+
+- **Web 备份端点**：`/api/v1/backup/preview`、`import`、`export`、`clear` 统一经过进程内共享串行队列，并在外层事务中执行。`import` 与 `clear` 使用 `IMMEDIATE` 事务，`preview` 使用 `DEFERRED`；`export` 因会写 `lastExportedAt` 元数据，一开始就取 `IMMEDIATE` 写锁，避免 WAL 下 `SQLITE_BUSY_SNAPSHOT`。串行队列只覆盖本进程，SQLite 写锁负责跨进程“读取当前数据 → 校验/合并 → 写入”的一致性。
+- **目录备份**：`worktodo export --dir <目录>` 以 `backup.json` 保存元数据、`blobs/` 保存文件副本，先写临时目录再原子重命名，失败时清理临时目录；`worktodo import <目录> --replace` 整库替换。导入时对资料 ID 使用 `[A-Za-z0-9_-]+` 白名单并校验解析后的路径仍位于 `blobs/` 内，拒绝 `blobs/` 目录或副本文件为符号链接，单个副本超过 20MB 直接拒绝；缺失副本记录到 `missingBlobs`，不阻断导入。
+- **MCP**：stdio + NDJSON，支持 `2025-11-25` 与 `2025-06-18` 协议版本，`initialize` 时优先回显客户端版本，不支持则回退到 `2025-06-18`；提供 10 个查询工具与 11 个写入工具，共 21 个。MCP 与 CLI 一样在进程内直连 SQLite，不要求服务器常驻。
+- **stdout 纯净约束**：MCP 的 stdout 只输出 JSON-RPC 协议消息，启动时静默，所有日志写 stderr。因此客户端应直接用 `worktodo mcp` 或 `node mcp/main.js` 启动，不能把会打印 npm 横幅的 `npm run mcp` 当作客户端命令。
+- **发布物**：服务器包自 P2/P3 起包含 `mcp/`，`verify:package:server` 强制校验 `mcp/main.js` 存在；扩展包仍只包含 `manifest.json` 与 `src/`。

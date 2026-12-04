@@ -152,14 +152,14 @@ tests/
 
 ### 6.1 端口范围
 
-端口由现有仓储类的公开方法定义，共 49 个方法：
+端口由现有仓储类的公开方法定义，共 50 个方法（含 `ResourceRepository.countsForTasks`）：
 
 | 端口 | 方法数 | 关键语义 |
 | --- | --- | --- |
 | `TaskRepository` | 24 | 任务、分类、事件的原子写入；`revision` 乐观并发；搜索索引 |
 | `TagRepository` | 5 | 标签唯一名称；删除标签时批量移除任务的 `tagIds` 并递增 revision |
 | `RecurringTemplateRepository` | 5 | 模板与首个实例同事务创建 |
-| `ResourceRepository` | 11 | 资料、任务关联、文件副本 Blob |
+| `ResourceRepository` | 12 | 资料、任务关联、文件副本 Blob、任务资料数量统计 |
 | `SettingsRepository` | 4 | 设置与元数据的键值存取 |
 
 `data/contracts.js` 不引入运行时逻辑，只集中描述：
@@ -496,7 +496,7 @@ ORDER BY id ASC;
 - `repo` 允许值：`tasks`、`tags`、`templates`、`resources`、`settings`。
 - `POST` 必须使用 `Content-Type: application/json`，否则返回 415；避免表单型跨源请求绕过预检。
 - `method` 必须在显式白名单内；未知方法返回 400。
-- 白名单按 Web 实际使用枚举，不追求覆盖全部 49 个方法；`replaceAll`、带 Blob 的 `exportAll` 与导入导出方法不暴露给 HTTP，避免把整库替换能力开放给页面。
+- 白名单按 Web 实际使用枚举，不追求覆盖全部 50 个方法；`replaceAll`、带 Blob 的 `exportAll` 与导入导出方法不暴露给 HTTP，避免把整库替换能力开放给页面。
 - 成功：`{"ok": true, "result": ...}`；`undefined` 序列化为 `null`。
 - 失败：`{"ok": false, "error": {"name": "...", "code": "...", "message": "...", "taskId": "..."}}`。
 
@@ -662,7 +662,7 @@ runtime = {
 - `get_task`：`{ id }`
 - `list_subtasks`：`{ parentId }`
 - `list_categories`：`{}`；`list_tags`：`{}`
-- `get_summary`：`{ period: "week" | "month", date? }`
+- `get_summary`：`{ period?: "week" | "month", date? }`；`period` 缺省为 `month`
 
 写入类：
 
@@ -678,7 +678,7 @@ runtime = {
 
 - `update_task` 必须携带 `expectedRevision`，避免 AI 静默覆盖用户编辑。
 - 状态推进的 `expectedRevision` 可选；缺省时读取最新 revision 后提交，仍可能因并发写入返回冲突。
-- `complete_task` 与 `restore_task` 复用 `RecurringService.complete` 与 `SubtaskService.restoreParent`，与 Dashboard 行为一致；父任务有未完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联。
+- `complete_task` 与 `restore_task` 复用 `RecurringService.complete` 与 `SubtaskService.restoreParent`，与 Dashboard 行为一致。`complete_task` 的 `force` 针对父任务的未完成子任务：父任务仍有未完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联完成。`restore_task` 的 `force` 针对父任务的已完成子任务：父任务仍有已完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联恢复。
 - `create_task` 的 `date` 缺省为今天；`date: null` 或 `"inbox"` 表示收集箱。`category` 与 `tags` 按名称或 ID 解析，名称不存在时报错，不自动创建。
 - 日期缺省为进程本地「今天」；工具结果中回显实际使用的日期。
 - 冲突返回 `isError: true`，内容包含最新任务、最新 revision 与可重试说明。
