@@ -476,7 +476,7 @@ export class BackupService {
     const withBlobs = blobs === undefined ? backup : {
       ...backup,
       resources: backup.resources.map((resource) => {
-        if (resource.storageMode !== 'copy') return resource;
+        if (resource.storageMode !== 'copy' || resource.type !== 'file') return resource;
         const blob = blobs.get(resource.id);
         return blob === undefined ? resource : { ...resource, blob, copyIncluded: true };
       }),

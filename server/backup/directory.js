@@ -1,4 +1,4 @@
-import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { ValidationError } from '../../src/domain/errors.js';
@@ -31,6 +31,33 @@ async function pathExists(target) {
 }
 
 /**
+ * blobs/ 是备份目录的直接子目录。导入前先确认它本身不是链接，
+ * 再用 realpath 兜底，避免父路径或目录被替换后读到备份目录之外的文件。
+ * 返回 null 表示 blobs/ 不存在，调用方应按“全部副本缺失”处理。
+ */
+async function resolveBlobsDirectory(resolvedSource) {
+  const blobsDir = path.join(resolvedSource, 'blobs');
+  let info;
+  try {
+    info = await lstat(blobsDir);
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    throw new ValidationError('blobs 必须是目录且不能是符号链接');
+  }
+  const [realSource, realBlobs] = await Promise.all([
+    realpath(resolvedSource),
+    realpath(blobsDir),
+  ]);
+  if (path.relative(realSource, realBlobs) !== 'blobs') {
+    throw new ValidationError('blobs 必须是目录且不能是符号链接');
+  }
+  return blobsDir;
+}
+
+/**
  * 导出目录备份：backup.json 保存元数据，blobs/<resourceId> 保存文件副本。
  * 先写入目标父目录下的临时目录，成功后原子 rename；失败则删除临时目录，
  * 避免留下半份备份或覆盖已存在的目标目录。
@@ -40,8 +67,17 @@ export async function exportDirectoryBackup({ targetDir, backupService, withTran
   if (await pathExists(resolvedTarget)) {
     throw new ValidationError('目标目录已存在');
   }
+  const parentDir = path.dirname(resolvedTarget);
+  let parentInfo;
+  try {
+    parentInfo = await stat(parentDir);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new ValidationError('目标目录的父目录不存在');
+    throw error;
+  }
+  if (!parentInfo.isDirectory()) throw new ValidationError('目标目录的父目录不存在');
 
-  const temp = await mkdtemp(path.join(path.dirname(resolvedTarget), '.worktodo-export-'));
+  const temp = await mkdtemp(path.join(parentDir, '.worktodo-export-'));
   try {
     // createBackup 会写 lastExportedAt 元数据；与 HTTP 导出相同，必须一开始就
     // 取得写锁，否则 DEFERRED 读快照在 WAL 下升级写锁会报 SQLITE_BUSY_SNAPSHOT。
@@ -82,31 +118,50 @@ export async function exportDirectoryBackup({ targetDir, backupService, withTran
  */
 export async function importDirectoryBackup({ sourceDir, backupService, withTransaction }) {
   const resolvedSource = path.resolve(sourceDir);
-  const text = await readFile(path.join(resolvedSource, 'backup.json'), 'utf8');
+  let text;
+  try {
+    text = await readFile(path.join(resolvedSource, 'backup.json'), 'utf8');
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new ValidationError('备份目录缺少 backup.json');
+    throw error;
+  }
   const backup = backupService.validateBackup(text);
-  const blobsDir = path.join(resolvedSource, 'blobs');
+  const blobsDir = await resolveBlobsDirectory(resolvedSource);
   const blobs = new Map();
   const missingBlobs = [];
-  for (const resource of backup.resources) {
-    if (resource.storageMode !== 'copy') continue;
-    const file = await blobPath(blobsDir, resource.id);
-    try {
-      // 必须先 lstat：readFile 会跟随符号链接，可能把备份目录之外的文件读进数据库。
-      const info = await lstat(file);
-      if (info.isSymbolicLink()) {
-        throw new ValidationError(`资料文件不能是符号链接：${resource.id}`);
+  if (blobsDir === null) {
+    for (const resource of backup.resources) {
+      if (resource.storageMode === 'copy') missingBlobs.push(resource.id);
+    }
+  } else {
+    for (const resource of backup.resources) {
+      if (resource.storageMode !== 'copy') continue;
+      const file = await blobPath(blobsDir, resource.id);
+      try {
+        // 必须先 lstat：readFile 会跟随符号链接，可能把备份目录之外的文件读进数据库。
+        const info = await lstat(file);
+        if (info.isSymbolicLink()) {
+          throw new ValidationError(`资料文件不能是符号链接：${resource.id}`);
+        }
+        if (!info.isFile()) {
+          throw new ValidationError(`资料文件必须是普通文件：${resource.id}`);
+        }
+        if (info.size > MAX_RESOURCE_COPY_BYTES) {
+          throw new ValidationError(`资料文件超过 20MB：${resource.id}`);
+        }
+        const buffer = await readFile(file);
+        // lstat 与 readFile 之间文件可能被替换，读取后再按实际字节数兜底。
+        if (buffer.length > MAX_RESOURCE_COPY_BYTES) {
+          throw new ValidationError(`资料文件超过 20MB：${resource.id}`);
+        }
+        blobs.set(resource.id, new Blob([buffer], { type: resource.mimeType ?? '' }));
+      } catch (error) {
+        if (error.code === 'ENOENT') {
+          missingBlobs.push(resource.id);
+          continue;
+        }
+        throw error;
       }
-      if (info.size > MAX_RESOURCE_COPY_BYTES) {
-        throw new ValidationError(`资料文件超过 20MB：${resource.id}`);
-      }
-      const buffer = await readFile(file);
-      blobs.set(resource.id, new Blob([buffer], { type: resource.mimeType ?? '' }));
-    } catch (error) {
-      if (error.code === 'ENOENT') {
-        missingBlobs.push(resource.id);
-        continue;
-      }
-      throw error;
     }
   }
   const result = await withTransaction(

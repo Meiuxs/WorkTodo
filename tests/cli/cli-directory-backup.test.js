@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -59,6 +59,38 @@ test('export --dir 导出目录，import 目录需 --replace 才能导入', asyn
       io,
     ), 0);
     assert.equal(JSON.parse(out.stdout).length, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('目录备份的缺失路径以 ValidationError 退出 3', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'worktodo-cli-dir-'));
+  const dataDir = path.join(root, 'data');
+  const emptyBackupDir = path.join(root, 'empty-backup-dir');
+  try {
+    await mkdir(emptyBackupDir);
+
+    const missingSource = capture();
+    assert.equal(await runCli(
+      ['import', path.join(root, 'no-such-path'), '--json', '--data-dir', dataDir],
+      missingSource.io,
+    ), 3);
+    assert.match(missingSource.out.stderr, /备份文件或目录不存在/);
+
+    const missingBackupFile = capture();
+    assert.equal(await runCli(
+      ['import', emptyBackupDir, '--replace', '--json', '--data-dir', dataDir],
+      missingBackupFile.io,
+    ), 3);
+    assert.match(missingBackupFile.out.stderr, /备份目录缺少 backup\.json/);
+
+    const missingParent = capture();
+    assert.equal(await runCli(
+      ['export', '--dir', path.join(root, 'no-such-parent', 'backup-dir'), '--json', '--data-dir', dataDir],
+      missingParent.io,
+    ), 3);
+    assert.match(missingParent.out.stderr, /目标目录的父目录不存在/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -1024,7 +1024,11 @@ test('importBackup replace 按资源 id 注入目录 Blob，缺失时保留未�
     blob: null,
   };
   const incoming = backupFile({
-    resources: [resource],
+    resources: [
+      resource,
+      // 非 file 资源即使误标 copy，也不应接受目录注入的 Blob。
+      { ...BASE_RESOURCE, id: OTHER_ID, storageMode: 'copy', blob: null },
+    ],
     taskResources: [],
     resourceCopyWarnings: 0,
   });
@@ -1037,10 +1041,15 @@ test('importBackup replace 按资源 id 注入目录 Blob，缺失时保留未�
   try {
     const blob = new Blob(['附件内容'], { type: 'text/plain' });
     await injected.backup.importBackup(JSON.stringify(incoming), 'replace', {
-      blobs: new Map([[RESOURCE_ID, blob]]),
+      blobs: new Map([
+        [RESOURCE_ID, blob],
+        [OTHER_ID, new Blob(['不应注入'], { type: 'text/plain' })],
+      ]),
     });
-    const [stored] = injected.resourceRepository.resources;
-    assert.equal(await stored.blob.text(), '附件内容');
+    const storedFile = injected.resourceRepository.resources.find(({ id }) => id === RESOURCE_ID);
+    assert.equal(await storedFile.blob.text(), '附件内容');
+    const storedUrl = injected.resourceRepository.resources.find(({ id }) => id === OTHER_ID);
+    assert.equal(storedUrl.blob, null);
   } finally {
     injected.restoreChrome();
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -67,6 +67,40 @@ async function importInto(context, sourceDir) {
     backupService: context.backupService,
     withTransaction: context.withTransaction,
   });
+}
+
+// 直接写库，绕过领域校验，确保导出侧的 blobPath 才是被触达的防线。
+function insertRawResource(context, id) {
+  const data = {
+    id,
+    type: 'file',
+    title: '越界资料',
+    note: '',
+    url: null,
+    fileName: 'evil.txt',
+    mimeType: 'text/plain',
+    size: 2,
+    lastModified: null,
+    storageMode: 'copy',
+    blob: null,
+    content: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    revision: 0,
+  };
+  context.connection.db
+    .prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
+    .run(id, 'file', NOW, 'copy', JSON.stringify(data));
+  context.connection.db
+    .prepare('INSERT INTO resource_blobs (id, blob) VALUES (?, ?)')
+    .run(id, new Uint8Array([1, 2]));
+}
+
+async function assertEmptyDatabase(context) {
+  const tasks = await context.repositories.tasks.exportAll();
+  assert.deepEqual(tasks.tasks, []);
+  const resources = await context.repositories.resources.exportAll();
+  assert.deepEqual(resources.resources, []);
 }
 
 test('导出目录写入 backup.json 与 blobs，元数据不含 Blob', async () => {
@@ -154,10 +188,7 @@ test('backup.json 中资料 ID 越界时抛 ValidationError 且数据库不变',
       await writeFile(backupFile, JSON.stringify(metadata));
 
       await assert.rejects(() => importInto(destination, targetDir), ValidationError);
-      const tasks = await destination.repositories.tasks.exportAll();
-      assert.deepEqual(tasks.tasks, []);
-      const resources = await destination.repositories.resources.exportAll();
-      assert.deepEqual(resources.resources, []);
+      await assertEmptyDatabase(destination);
     } finally {
       source.close();
       destination.close();
@@ -165,38 +196,22 @@ test('backup.json 中资料 ID 越界时抛 ValidationError 且数据库不变',
   });
 });
 
-test('导出遇到越界资料 ID 时抛 ValidationError 并清理临时目录', async () => {
-  await withTempRoot(async (root) => {
-    const source = await openContext(path.join(root, 'source-data'));
-    const targetDir = path.join(root, 'backup-dir');
-    try {
-      const blob = new Blob(['越界'], { type: 'text/plain' });
-      await source.repositories.resources.create({
-        id: '../evil',
-        type: 'file',
-        title: '越界资料',
-        note: '',
-        url: null,
-        fileName: 'evil.txt',
-        mimeType: 'text/plain',
-        size: blob.size,
-        lastModified: null,
-        storageMode: 'copy',
-        blob,
-        content: null,
-        createdAt: NOW,
-        updatedAt: NOW,
-        revision: 0,
-      });
-
-      await assert.rejects(() => exportFrom(source, targetDir), ValidationError);
-      const entries = await readdir(root);
-      assert.deepEqual(entries.filter((name) => name.startsWith('.worktodo-export-')), []);
-      await assert.rejects(() => readFile(path.join(targetDir, 'backup.json'), 'utf8'), /ENOENT/);
-    } finally {
-      source.close();
-    }
-  });
+test('导出拒绝所有不安全的资料 ID 且不创建目标目录', async () => {
+  for (const id of ['.', '..', '', 'a:b', 'a/b', 'a\\b', 'a\u0000b']) {
+    await withTempRoot(async (root) => {
+      const source = await openContext(path.join(root, 'source-data'));
+      const targetDir = path.join(root, 'backup-dir');
+      try {
+        insertRawResource(source, id);
+        await assert.rejects(() => exportFrom(source, targetDir), ValidationError, `id=${JSON.stringify(id)}`);
+        await assert.rejects(() => stat(targetDir), (error) => error.code === 'ENOENT');
+        const entries = await readdir(root);
+        assert.deepEqual(entries.filter((name) => name.startsWith('.worktodo-export-')), []);
+      } finally {
+        source.close();
+      }
+    });
+  }
 });
 
 test('blobs 文件是符号链接时拒绝导入', async (t) => {
@@ -219,6 +234,85 @@ test('blobs 文件是符号链接时拒绝导入', async (t) => {
       }
 
       await assert.rejects(() => importInto(destination, targetDir), ValidationError);
+      await assertEmptyDatabase(destination);
+    } finally {
+      source.close();
+      destination.close();
+    }
+  });
+});
+
+test('blobs 目录是符号链接时拒绝导入且数据库不变', async (t) => {
+  await withTempRoot(async (root) => {
+    const source = await openContext(path.join(root, 'source-data'));
+    const targetDir = path.join(root, 'backup-dir');
+    const destination = await openContext(path.join(root, 'destination-data'));
+    try {
+      await seedSource(source);
+      await exportFrom(source, targetDir);
+      const blobsDir = path.join(targetDir, 'blobs');
+      const outside = path.join(root, 'outside');
+      await rename(blobsDir, path.join(root, 'original-blobs'));
+      await mkdir(outside);
+      await writeFile(path.join(outside, RESOURCE_ID), BLOB_TEXT);
+      try {
+        await symlink(outside, blobsDir, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch (error) {
+        t.skip(`当前平台无法创建符号链接（${error.code}），跳过 blobs 目录链接测试`);
+        return;
+      }
+
+      await assert.rejects(
+        () => importInto(destination, targetDir),
+        (error) => error instanceof ValidationError && /blobs 必须是目录且不能是符号链接/.test(error.message),
+      );
+      await assertEmptyDatabase(destination);
+    } finally {
+      source.close();
+      destination.close();
+    }
+  });
+});
+
+test('blobs 目录缺失时导入成功且所有副本计入 missingBlobs', async () => {
+  await withTempRoot(async (root) => {
+    const source = await openContext(path.join(root, 'source-data'));
+    const targetDir = path.join(root, 'backup-dir');
+    const destination = await openContext(path.join(root, 'destination-data'));
+    try {
+      await seedSource(source);
+      await exportFrom(source, targetDir);
+      await rm(path.join(targetDir, 'blobs'), { recursive: true, force: true });
+
+      const result = await importInto(destination, targetDir);
+      assert.deepEqual(result.missingBlobs, [RESOURCE_ID]);
+      const resource = await destination.repositories.resources.get(RESOURCE_ID, { includeBlob: true });
+      assert.equal(resource.copyIncluded, false);
+      assert.equal(resource.blob, null);
+    } finally {
+      source.close();
+      destination.close();
+    }
+  });
+});
+
+test('blobs 下的资料路径不是普通文件时拒绝导入', async () => {
+  await withTempRoot(async (root) => {
+    const source = await openContext(path.join(root, 'source-data'));
+    const targetDir = path.join(root, 'backup-dir');
+    const destination = await openContext(path.join(root, 'destination-data'));
+    try {
+      await seedSource(source);
+      await exportFrom(source, targetDir);
+      const blobFile = path.join(targetDir, 'blobs', RESOURCE_ID);
+      await unlink(blobFile);
+      await mkdir(blobFile);
+
+      await assert.rejects(
+        () => importInto(destination, targetDir),
+        (error) => error instanceof ValidationError && /必须是普通文件/.test(error.message),
+      );
+      await assertEmptyDatabase(destination);
     } finally {
       source.close();
       destination.close();

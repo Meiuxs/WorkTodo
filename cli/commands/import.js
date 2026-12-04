@@ -13,7 +13,13 @@ export async function importCommand(parsed, context) {
     error.name = 'ServerRunningError';
     throw error;
   }
-  const info = await stat(source);
+  let info;
+  try {
+    info = await stat(source);
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new ValidationError('备份文件或目录不存在');
+    throw error;
+  }
   if (info.isDirectory()) {
     // 目录导入会整库替换，必须显式确认；这里用 ValidationError 让 CLI 以
     // “输入不完整/不安全”的退出码结束，而不是普通的用法错误。
