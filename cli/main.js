@@ -10,7 +10,7 @@ import { runCommand } from './commands/index.js';
 const EXIT = { usage: 2, validation: 3, conflict: 4, internal: 5 };
 const VALIDATION_ERRORS = new Set(['ValidationError', 'TransitionError', 'ConstraintError']);
 const INTERNAL_ERRORS = new Set(['BusyError', 'ServerRunningError', 'ConcurrentTransactionError']);
-const USAGE = '用法：worktodo <add|list|done|start|postpone|trash|show|import|export|serve|doctor> [选项]\n';
+const USAGE = '用法：worktodo <add|list|show|edit|search|done|start|postpone|cancel|restore|untrash|trash|import|export|serve|doctor> [选项]\n';
 
 export function exitCodeFor(error) {
   if (error?.name === 'UsageError') return EXIT.usage;
