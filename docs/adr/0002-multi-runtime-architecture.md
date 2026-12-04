@@ -9,7 +9,7 @@ WorkTodo 在保留 Manifest V3 扩展作为独立离线副本的前提下，新�
 - **共享核心**：`src/` 下的领域层、应用服务与 Dashboard 视图被四种运行时复用；差异只存在于仓储实现与运行时适配层。仓储端口提供 IndexedDB、InMemory、SQLite、HTTP 四种适配器（D3、D7、D17）。
 - **进程模型**：CLI 与 MCP 在进程内直连 SQLite，不要求服务器常驻；HTTP 服务只绑定回环地址，启动时生成随机 token，并校验 Host、Origin、静态资源白名单与请求体上限（D4、D15、D16）。
 - **发布物**：扩展包只包含 `manifest.json` 与 `src/`；服务器包包含 `server/`、`cli/`、共享 `src/`、`LICENSE`、`README.md` 与最小化 `package.json`；P1 没有 `mcp/` 目录，打包脚本会跳过缺失目录（P1 状态，见下文 P2/P3 落地记录）。两个包的版本号以 `manifest.json` 为源，由校验脚本强制一致（D23）。
-- **数据迁移与导入**：服务器导入使用共享事务作用域，导入前必须停止服务器；当前导入只读取单个 JSON 备份文件，目录备份导入计划在 P3 提供，并会要求 `--replace`（D13、D28；P1 状态，见下文 P2/P3 落地记录）。
+- **数据迁移与导入**：CLI 导入使用共享事务作用域、导入前必须停止服务器；Web 导入通过 HTTP 备份端点执行，不需要停止服务器；目录备份已提供并要求 `--replace`（D13、D28；P1 状态，见下文 P2/P3 落地记录）。
 - **前置门槛**：P1 在 UOS/ARM64 目标环境验证 Node 24 与 `node:sqlite` 可用之前，服务器包只作为开发预览，不列为可用发布物（D30）。
 
 ## Considered Options

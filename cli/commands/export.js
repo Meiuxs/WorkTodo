@@ -12,7 +12,12 @@ export async function exportCommand(parsed, context) {
       backupService: context.backupService,
       withTransaction: context.withTransaction,
     });
-    return { dir, fileCount: result.fileCount, taskCount: result.taskCount };
+    return {
+      dir,
+      fileCount: result.fileCount,
+      taskCount: result.taskCount,
+      resourceCopyWarnings: result.resourceCopyWarnings,
+    };
   }
   const file = parsed.positionals[0];
   if (file === undefined) throw new UsageError('export 需要输出文件路径');

@@ -101,11 +101,16 @@ export async function exportDirectoryBackup({ targetDir, backupService, withTran
         blob: null,
         copyIncluded: rest.storageMode === 'copy' ? false : null,
       })),
-      resourceCopyWarnings: 0,
+      // createBackup 已按“copy 但缺 Blob”统计；这里只透传，不能再硬编码为 0。
+      resourceCopyWarnings: snapshot.resourceCopyWarnings ?? 0,
     };
     await writeFile(path.join(temp, 'backup.json'), backupService.serializeBackup(metadata));
     await rename(temp, resolvedTarget);
-    return { fileCount, taskCount: snapshot.tasks.length };
+    return {
+      fileCount,
+      taskCount: snapshot.tasks.length,
+      resourceCopyWarnings: snapshot.resourceCopyWarnings ?? 0,
+    };
   } catch (error) {
     await rm(temp, { recursive: true, force: true });
     throw error;

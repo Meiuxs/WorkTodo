@@ -36,6 +36,7 @@ test('export --dir 导出目录，import 目录需 --replace 才能导入', asyn
     assert.equal(exported.dir, backupDir);
     assert.equal(exported.taskCount, 2);
     assert.equal(exported.fileCount, 0);
+    assert.equal(exported.resourceCopyWarnings, 0);
 
     out.stdout = '';
     assert.equal(await runCli(

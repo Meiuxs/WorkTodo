@@ -356,14 +356,14 @@ function mergeResources(localItems, incomingItems) {
   });
 }
 
-function importResult(snapshot, conflicts) {
+function importResult(snapshot, resourceSnapshot, warnings, conflicts) {
   return {
     taskCount: snapshot.tasks.length,
     categoryCount: snapshot.categories.length,
     eventCount: snapshot.events.length,
-    resourceCount: snapshot.resources?.length ?? 0,
-    taskResourceCount: snapshot.taskResources?.length ?? 0,
-    omittedFileCopies: snapshot.resourceCopyWarnings ?? 0,
+    resourceCount: resourceSnapshot.resources?.length ?? 0,
+    taskResourceCount: resourceSnapshot.taskResources?.length ?? 0,
+    omittedFileCopies: warnings ?? 0,
     conflicts: conflicts.map((conflict) => clone(conflict)),
   };
 }
@@ -422,6 +422,11 @@ export class BackupService {
     const resourceSnapshot = this.#resourceRepository?.exportAll
       ? await this.#resourceRepository.exportAll({ includeBlobs })
       : { resources: [], taskResources: [] };
+    // 目录导出只写带 Blob 的副本；storageMode 为 copy 却缺 Blob 的资源会被跳过，
+    // 必须计入警告，否则 JSON 导入后的服务器数据会静默丢失文件副本。
+    const missingCopyBlobs = resourceSnapshot.resources.filter(
+      (resource) => resource.storageMode === 'copy' && !(resource.blob instanceof Blob),
+    ).length;
     const resources = resourceSnapshot.resources.map((resource) => ({
       ...resource,
       blob: includeBlobs && resource.blob instanceof Blob ? resource.blob : null,
@@ -438,9 +443,9 @@ export class BackupService {
       recurringTemplates: snapshot.recurringTemplates ?? [],
       resources,
       taskResources: resourceSnapshot.taskResources ?? [],
-      // 目录导出把副本写入 blobs/ 后由调用方清零；JSON 导出仍报告未包含的副本数。
+      // 目录导出已写出的副本不需要警告，缺失的副本仍要计数；JSON 导出报告全部未包含的副本。
       resourceCopyWarnings: includeBlobs
-        ? 0
+        ? missingCopyBlobs
         : resources.filter((resource) => resource.storageMode === 'copy').length,
       settings: (await this.#settingsRepository.getSettings()) ?? {},
     };
@@ -460,7 +465,12 @@ export class BackupService {
       resources: currentResources.resources,
       taskResources: currentResources.taskResources,
     }, backup);
-    return importResult(backup, conflicts);
+    return importResult(
+      backup,
+      { resources: backup.resources, taskResources: backup.taskResources },
+      backup.resourceCopyWarnings,
+      conflicts,
+    );
   }
 
   async importBackup(text, mode, { blobs } = {}) {
@@ -552,7 +562,7 @@ export class BackupService {
       await this.#settingsRepository.saveMetadata(previousMetadata);
       throw error;
     }
-    return importResult(snapshot, conflicts);
+    return importResult(snapshot, resourceSnapshot, backup.resourceCopyWarnings, conflicts);
   }
 
   async #replaceImport(backup) {
@@ -584,6 +594,6 @@ export class BackupService {
       await this.#settingsRepository.saveMetadata(previousMetadata);
       throw error;
     }
-    return importResult(snapshot, []);
+    return importResult(snapshot, resourceSnapshot, backup.resourceCopyWarnings, []);
   }
 }

@@ -977,7 +977,7 @@ test('taskResources 关联新增与删除逐条产生冲突，相同关联不冲
   }
 });
 
-test('createBackup 默认丢弃副本，includeBlobs 时携带 Blob 并清零警告', async () => {
+test('createBackup 默认丢弃副本，includeBlobs 时携带 Blob 并对缺失副本计数', async () => {
   const blob = new Blob(['本地副本'], { type: 'text/plain' });
   const resource = {
     ...BASE_RESOURCE,
@@ -1008,6 +1008,70 @@ test('createBackup 默认丢弃副本，includeBlobs 时携带 Blob 并清零警
     assert.equal(directoryBackup.resourceCopyWarnings, 0);
   } finally {
     restoreChrome();
+  }
+});
+
+test('includeBlobs 只为缺失 Blob 的 copy 资料计数警告', async () => {
+  const blob = new Blob(['本地副本'], { type: 'text/plain' });
+  const withBlob = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'with-blob.txt',
+    mimeType: 'text/plain',
+    size: blob.size,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob,
+  };
+  const withoutBlob = {
+    ...withBlob,
+    id: OTHER_ID,
+    fileName: 'without-blob.txt',
+    size: 5,
+    blob: null,
+  };
+  const { backup, restoreChrome } = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [withBlob, withoutBlob],
+    taskResources: [],
+  });
+  try {
+    const directoryBackup = await backup.createBackup({ includeBlobs: true });
+    assert.equal(directoryBackup.resourceCopyWarnings, 1);
+    assert.ok(directoryBackup.resources.find(({ id }) => id === RESOURCE_ID).blob instanceof Blob);
+    assert.equal(directoryBackup.resources.find(({ id }) => id === OTHER_ID).blob, null);
+
+    const jsonBackup = await backup.createBackup();
+    assert.equal(jsonBackup.resourceCopyWarnings, 2);
+  } finally {
+    restoreChrome();
+  }
+});
+
+test('导入结果返回资料与关联计数，merge 与 replace 一致', async () => {
+  const link = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incoming = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [link],
+    resourceCopyWarnings: 0,
+  });
+  for (const mode of ['merge', 'replace']) {
+    const { backup, resourceRepository, restoreChrome } = createBackupServiceWithResources({
+      storage: new InMemoryStorageArea(),
+      resources: [],
+      taskResources: [],
+    });
+    try {
+      const result = await backup.importBackup(JSON.stringify(incoming), mode);
+      assert.equal(result.resourceCount, 1, `${mode} resourceCount`);
+      assert.equal(result.taskResourceCount, 1, `${mode} taskResourceCount`);
+      assert.equal(result.omittedFileCopies, 0, `${mode} omittedFileCopies`);
+      assert.equal(resourceRepository.resources.length, 1);
+      assert.equal(resourceRepository.taskResources.length, 1);
+    } finally {
+      restoreChrome();
+    }
   }
 });
 

@@ -70,7 +70,8 @@ async function importInto(context, sourceDir) {
 }
 
 // 直接写库，绕过领域校验，确保导出侧的 blobPath 才是被触达的防线。
-function insertRawResource(context, id) {
+// withBlob=false 用来模拟 storageMode 为 copy 但磁盘上没有副本的文件资料。
+function insertRawResource(context, id, { withBlob = true } = {}) {
   const data = {
     id,
     type: 'file',
@@ -91,9 +92,11 @@ function insertRawResource(context, id) {
   context.connection.db
     .prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
     .run(id, 'file', NOW, 'copy', JSON.stringify(data));
-  context.connection.db
-    .prepare('INSERT INTO resource_blobs (id, blob) VALUES (?, ?)')
-    .run(id, new Uint8Array([1, 2]));
+  if (withBlob) {
+    context.connection.db
+      .prepare('INSERT INTO resource_blobs (id, blob) VALUES (?, ?)')
+      .run(id, new Uint8Array([1, 2]));
+  }
 }
 
 async function assertEmptyDatabase(context) {
@@ -110,7 +113,7 @@ test('导出目录写入 backup.json 与 blobs，元数据不含 Blob', async ()
     try {
       await seedSource(source);
       const result = await exportFrom(source, targetDir);
-      assert.deepEqual(result, { fileCount: 1, taskCount: 1 });
+      assert.deepEqual(result, { fileCount: 1, taskCount: 1, resourceCopyWarnings: 0 });
 
       const metadata = JSON.parse(await readFile(path.join(targetDir, 'backup.json'), 'utf8'));
       assert.equal(metadata.resourceCopyWarnings, 0);
@@ -127,6 +130,37 @@ test('导出目录写入 backup.json 与 blobs，元数据不含 Blob', async ()
   });
 });
 
+test('copy 资料缺少 Blob 时导出计入警告、不写文件且导入报告缺失', async () => {
+  await withTempRoot(async (root) => {
+    const source = await openContext(path.join(root, 'source-data'));
+    const targetDir = path.join(root, 'backup-dir');
+    const destination = await openContext(path.join(root, 'destination-data'));
+    const missingId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    try {
+      insertRawResource(source, missingId, { withBlob: false });
+      const exported = await exportFrom(source, targetDir);
+      assert.equal(exported.fileCount, 0);
+      assert.equal(exported.resourceCopyWarnings, 1);
+
+      const metadata = JSON.parse(await readFile(path.join(targetDir, 'backup.json'), 'utf8'));
+      assert.equal(metadata.resourceCopyWarnings, 1);
+      assert.deepEqual(metadata.resources.map(({ id }) => id), [missingId]);
+      assert.equal(metadata.resources[0].blob, null);
+      await assert.rejects(
+        stat(path.join(targetDir, 'blobs', missingId)),
+        (error) => error.code === 'ENOENT',
+      );
+
+      const imported = await importInto(destination, targetDir);
+      assert.equal(imported.resourceCount, 1);
+      assert.deepEqual(imported.missingBlobs, [missingId]);
+    } finally {
+      source.close();
+      destination.close();
+    }
+  });
+});
+
 test('导入目录恢复任务与资料 Blob', async () => {
   await withTempRoot(async (root) => {
     const source = await openContext(path.join(root, 'source-data'));
@@ -138,6 +172,7 @@ test('导入目录恢复任务与资料 Blob', async () => {
 
       const result = await importInto(destination, targetDir);
       assert.equal(result.taskCount, 1);
+      assert.equal(result.resourceCount, 1);
       assert.deepEqual(result.missingBlobs, []);
 
       const resource = await destination.repositories.resources.get(RESOURCE_ID, { includeBlob: true });
