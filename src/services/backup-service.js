@@ -417,14 +417,14 @@ export class BackupService {
     return JSON.stringify(snapshot, null, 2);
   }
 
-  async createBackup() {
+  async createBackup({ includeBlobs = false } = {}) {
     const snapshot = await this.#repository.exportAll();
     const resourceSnapshot = this.#resourceRepository?.exportAll
-      ? await this.#resourceRepository.exportAll()
+      ? await this.#resourceRepository.exportAll({ includeBlobs })
       : { resources: [], taskResources: [] };
     const resources = resourceSnapshot.resources.map((resource) => ({
       ...resource,
-      blob: null,
+      blob: includeBlobs && resource.blob instanceof Blob ? resource.blob : null,
       copyIncluded: resource.storageMode === 'copy' ? false : null,
     }));
     const backup = {
@@ -438,7 +438,10 @@ export class BackupService {
       recurringTemplates: snapshot.recurringTemplates ?? [],
       resources,
       taskResources: resourceSnapshot.taskResources ?? [],
-      resourceCopyWarnings: resources.filter((resource) => resource.storageMode === 'copy').length,
+      // 目录导出把副本写入 blobs/ 后由调用方清零；JSON 导出仍报告未包含的副本数。
+      resourceCopyWarnings: includeBlobs
+        ? 0
+        : resources.filter((resource) => resource.storageMode === 'copy').length,
       settings: (await this.#settingsRepository.getSettings()) ?? {},
     };
     await this.#saveMetadata({ lastExportedAt: backup.exportedAt });
@@ -460,7 +463,7 @@ export class BackupService {
     return importResult(backup, conflicts);
   }
 
-  async importBackup(text, mode) {
+  async importBackup(text, mode, { blobs } = {}) {
     if (!['merge', 'replace'].includes(mode)) {
       throw new ValidationError('导入模式必须是 merge 或 replace');
     }
@@ -468,7 +471,17 @@ export class BackupService {
     if (mode === 'merge') {
       return this.#mergeImport(backup);
     }
-    return this.#replaceImport(backup);
+    // 目录备份的 Blob 存放在 backup.json 之外，由调用方按资源 id 注入。
+    // 未提供 blobs 时保持 JSON 导入的原有行为。
+    const withBlobs = blobs === undefined ? backup : {
+      ...backup,
+      resources: backup.resources.map((resource) => {
+        if (resource.storageMode !== 'copy') return resource;
+        const blob = blobs.get(resource.id);
+        return blob === undefined ? resource : { ...resource, blob, copyIncluded: true };
+      }),
+    };
+    return this.#replaceImport(withBlobs);
   }
 
   /* 清空全部业务数据，保留 chrome.storage.local 里的 settings。

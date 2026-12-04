@@ -976,3 +976,86 @@ test('taskResources 关联新增与删除逐条产生冲突，相同关联不冲
     sameHarness.restoreChrome();
   }
 });
+
+test('createBackup 默认丢弃副本，includeBlobs 时携带 Blob 并清零警告', async () => {
+  const blob = new Blob(['本地副本'], { type: 'text/plain' });
+  const resource = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'note.txt',
+    mimeType: 'text/plain',
+    size: blob.size,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob,
+  };
+  const { backup, restoreChrome } = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [resource],
+    taskResources: [],
+  });
+  try {
+    const jsonBackup = await backup.createBackup();
+    assert.equal(jsonBackup.resources[0].blob, null);
+    assert.equal(jsonBackup.resources[0].copyIncluded, false);
+    assert.equal(jsonBackup.resourceCopyWarnings, 1);
+
+    const directoryBackup = await backup.createBackup({ includeBlobs: true });
+    assert.ok(directoryBackup.resources[0].blob instanceof Blob);
+    assert.equal(await directoryBackup.resources[0].blob.text(), '本地副本');
+    assert.equal(directoryBackup.resources[0].copyIncluded, false);
+    assert.equal(directoryBackup.resourceCopyWarnings, 0);
+  } finally {
+    restoreChrome();
+  }
+});
+
+test('importBackup replace 按资源 id 注入目录 Blob，缺失时保留未包含状态', async () => {
+  const resource = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'note.txt',
+    mimeType: 'text/plain',
+    size: 5,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob: null,
+  };
+  const incoming = backupFile({
+    resources: [resource],
+    taskResources: [],
+    resourceCopyWarnings: 0,
+  });
+
+  const injected = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [],
+    taskResources: [],
+  });
+  try {
+    const blob = new Blob(['附件内容'], { type: 'text/plain' });
+    await injected.backup.importBackup(JSON.stringify(incoming), 'replace', {
+      blobs: new Map([[RESOURCE_ID, blob]]),
+    });
+    const [stored] = injected.resourceRepository.resources;
+    assert.equal(await stored.blob.text(), '附件内容');
+  } finally {
+    injected.restoreChrome();
+  }
+
+  const missing = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [],
+    taskResources: [],
+  });
+  try {
+    await missing.backup.importBackup(JSON.stringify(incoming), 'replace', { blobs: new Map() });
+    const [stored] = missing.resourceRepository.resources;
+    assert.equal(stored.copyIncluded, false);
+    assert.equal(stored.blob, null);
+  } finally {
+    missing.restoreChrome();
+  }
+});
