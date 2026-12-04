@@ -5,7 +5,7 @@ import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 
-import { startMcpServer } from '../../mcp/main.js';
+import { parseDataDirArg, startMcpServer } from '../../mcp/main.js';
 
 const INITIALIZE = {
   jsonrpc: '2.0',
@@ -61,4 +61,19 @@ test('startMcpServer 忽略空行并对非法 JSON 返回 -32700', async (t) => 
   assert.equal(messages.length, 1);
   assert.equal(messages[0].error.code, -32700);
   assert.equal(messages[0].id, null);
+});
+
+test('parseDataDirArg 支持空格与等号两种形式', () => {
+  assert.deepEqual(parseDataDirArg(['--data-dir', 'C:/tmp/worktodo']), { ok: true, dataDir: 'C:/tmp/worktodo' });
+  assert.deepEqual(parseDataDirArg(['--data-dir=C:/tmp/worktodo']), { ok: true, dataDir: 'C:/tmp/worktodo' });
+  assert.deepEqual(parseDataDirArg([]), { ok: true, dataDir: undefined });
+});
+
+test('parseDataDirArg 缺值或值为选项时报告错误且不返回目录', () => {
+  for (const argv of [['--data-dir'], ['--data-dir', '--json'], ['--data-dir='], ['--data-dir=-x']]) {
+    const warnings = [];
+    assert.deepEqual(parseDataDirArg(argv, (line) => warnings.push(line)), { ok: false, dataDir: undefined });
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /--data-dir/);
+  }
 });

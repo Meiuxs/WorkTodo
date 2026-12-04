@@ -19,10 +19,22 @@ function runStdio(entryArgs, dataDir) {
     const child = spawn(process.execPath, [...entryArgs, '--data-dir', dataDir], { cwd: repoRoot });
     let stdout = '';
     let stderr = '';
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error(`stdio 子进程超时：${entryArgs.join(' ')}`));
+    }, 10_000);
     child.stdout.on('data', (chunk) => { stdout += chunk; });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
-    child.on('error', reject);
-    child.on('exit', (code) => resolve({ code, stdout, stderr }));
+    child.stdin.on('error', () => {});
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    // 用 close 而不是 exit 结算：确保 stdout/stderr 已全部收到。
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
     child.stdin.write(`${JSON.stringify(INITIALIZE)}\n`);
     child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' })}\n`);
     child.stdin.end();

@@ -8,14 +8,21 @@ function assertToolDefinition(tool) {
   if (tool === null || typeof tool !== 'object') throw new TypeError('工具定义必须是对象');
   if (typeof tool.name !== 'string' || tool.name === '') throw new TypeError('工具 name 必须是非空字符串');
   if (typeof tool.description !== 'string') throw new TypeError('工具 description 必须是字符串');
-  if (tool.inputSchema === null || typeof tool.inputSchema !== 'object') {
+  if (tool.inputSchema === null || typeof tool.inputSchema !== 'object' || Array.isArray(tool.inputSchema)) {
     throw new TypeError('工具 inputSchema 必须是非 null 对象');
   }
   if (typeof tool.handler !== 'function') throw new TypeError('工具 handler 必须是函数');
 }
 
 export function createMcpServer({ tools, version, output, log = () => {} }) {
-  const byName = new Map(tools.map((tool) => [tool.name, tool]));
+  // 构造期不能因为损坏的工具项崩溃（否则 tools/list 的 -32603 转换不会发生）。
+  // 只把名字有效的工具放进查找表；非法项留在 tools 中，由 tools/list 校验抛出。
+  const byName = new Map();
+  for (const tool of tools) {
+    if (tool !== null && typeof tool === 'object' && typeof tool.name === 'string' && tool.name !== '') {
+      byName.set(tool.name, tool);
+    }
+  }
   let initialized = false;
 
   function send(message) {
@@ -37,7 +44,13 @@ export function createMcpServer({ tools, version, output, log = () => {} }) {
         return;
       }
       const { id, method, params } = message;
+      // JSON-RPC 2.0 §4.2：通知是没有 id 字段的请求，服务端 MUST NOT 回包。
+      // 是否缺省用 hasOwnProperty 判断，避免把 id: 0 或显式 null 当作通知。
+      const isNotification = !Object.prototype.hasOwnProperty.call(message, 'id');
       try {
+        // notifications/initialized、未知通知、未初始化阶段的通知和 ping 通知
+        // 都在这里静默丢弃；请求才进入下面的分发并回包。
+        if (isNotification) return;
         if (method === 'initialize') {
           initialized = true;
           const requested = params?.protocolVersion;
@@ -48,8 +61,6 @@ export function createMcpServer({ tools, version, output, log = () => {} }) {
           });
           return;
         }
-        // 通知没有 id，不能回包；重复或过早到达都静默丢弃。
-        if (method === 'notifications/initialized') return;
         if (method === 'ping') {
           ok(id, {});
           return;
@@ -87,7 +98,7 @@ export function createMcpServer({ tools, version, output, log = () => {} }) {
             ok(id, {
               content: [{ type: 'text', text: result.text }],
               ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
-              ...(result.isError === true ? { isError: true } : {}),
+              ...(result.isError === undefined ? {} : { isError: result.isError }),
             });
           } catch (error) {
             log(`工具 ${params.name} 执行失败：${error?.message ?? error}`);

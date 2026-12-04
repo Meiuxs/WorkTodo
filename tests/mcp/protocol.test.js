@@ -81,6 +81,44 @@ test('notifications/initialized 静默丢弃，不产生响应', async () => {
   assert.equal(lines.length, 0);
 });
 
+test('未知通知不回包', async () => {
+  const { server, lines } = await initializedHarness();
+  await server.handleMessage({ jsonrpc: '2.0', method: 'nope' });
+  assert.equal(lines.length, 0);
+});
+
+test('未初始化阶段的通知不回包', async () => {
+  const { server, lines } = createHarness();
+  await server.handleMessage({ jsonrpc: '2.0', method: 'tools/list' });
+  assert.equal(lines.length, 0);
+});
+
+test('ping 通知不回包', async () => {
+  const { server, lines } = createHarness();
+  await server.handleMessage({ jsonrpc: '2.0', method: 'ping' });
+  assert.equal(lines.length, 0);
+});
+
+test('带 id 的 notifications/initialized 是请求，会收到响应而不是永久等待', async () => {
+  const { server, lines } = await initializedHarness();
+  await server.handleMessage({ jsonrpc: '2.0', id: 9, method: 'notifications/initialized' });
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].id, 9);
+  assert.equal(lines[0].error.code, -32601);
+});
+
+test('请求 id 为 0、字符串与显式 null 时原样回显', async () => {
+  const { server, lines } = createHarness();
+  await server.handleMessage({ jsonrpc: '2.0', id: 0, method: 'ping' });
+  await server.handleMessage({ jsonrpc: '2.0', id: 'abc', method: 'ping' });
+  await server.handleMessage({ jsonrpc: '2.0', id: null, method: 'ping' });
+  assert.equal(lines.length, 3);
+  assert.equal(lines[0].id, 0);
+  assert.equal(lines[1].id, 'abc');
+  assert.equal(Object.prototype.hasOwnProperty.call(lines[2], 'id'), true);
+  assert.equal(lines[2].id, null);
+});
+
 test('tools/call 参数形状错误返回 -32602', async () => {
   const { server, lines } = await initializedHarness({ tools: [workingTool()] });
   await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 42 } });
@@ -139,6 +177,13 @@ test('工具返回结构化内容时透传 structuredContent', async () => {
   });
 });
 
+test('工具返回 isError: false 时保留字面值', async () => {
+  const tool = workingTool({ handler: async () => ({ text: 'ok', isError: false }) });
+  const { server, lines } = await initializedHarness({ tools: [tool] });
+  await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'demo', arguments: {} } });
+  assert.deepEqual(lines[0].result, { content: [{ type: 'text', text: 'ok' }], isError: false });
+});
+
 test('tools/list 返回工具元数据但不暴露 handler', async () => {
   const tool = workingTool();
   const { server, lines } = await initializedHarness({ tools: [tool] });
@@ -163,11 +208,24 @@ test('tools/list 拒绝缺少 description、inputSchema 或 handler 的损坏工
     { name: 'x', description: '描述', handler: async () => ({ text: 'x' }) },
     { name: 'x', description: '描述', inputSchema: { type: 'object' } },
     { name: '', description: '描述', inputSchema: { type: 'object' }, handler: async () => ({ text: 'x' }) },
+    { name: 'x', description: '描述', inputSchema: [], handler: async () => ({ text: 'x' }) },
+    null,
   ]) {
     const { server, lines } = await initializedHarness({ tools: [broken] });
     await server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     assert.equal(lines[0].error.code, -32603);
   }
+});
+
+test('构造期接受 null 工具项，由 tools/list 转成 -32603', async () => {
+  let harness;
+  assert.doesNotThrow(() => {
+    harness = createHarness({ tools: [null] });
+  });
+  await harness.server.handleMessage(INITIALIZE);
+  harness.lines.length = 0;
+  await harness.server.handleMessage({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  assert.equal(harness.lines[0].error.code, -32603);
 });
 
 test('无效的 JSON-RPC 请求返回 -32600', async () => {
