@@ -114,6 +114,24 @@ test('tools/list 暴露 21 个定义完整且名字唯一的工具', async () =>
   assert.deepEqual(byName.get('postpone_task').inputSchema.required, ['id', 'date']);
   assert.deepEqual(byName.get('create_category').inputSchema.required, ['name']);
   assert.deepEqual(byName.get('create_tag').inputSchema.required, ['name']);
+
+  for (const name of ['start_task', 'complete_task', 'cancel_task', 'trash_task', 'restore_task', 'untrash_task']) {
+    const schema = byName.get(name).inputSchema;
+    assert.deepEqual(schema.required, ['id'], `${name} 只要求 id`);
+    assert.equal(schema.required.includes('force'), false, `${name} 的 force 不应为必填`);
+    assert.equal(schema.properties.force.type, 'boolean');
+  }
+
+  // date: null（收集箱）与 category: null（清除分类）是合法语义，schema 必须允许 null。
+  for (const [name, property] of [
+    ['create_task', 'date'],
+    ['create_task', 'category'],
+    ['update_task', 'date'],
+    ['update_task', 'category'],
+  ]) {
+    assert.deepEqual(byName.get(name).inputSchema.properties[property].type, ['string', 'null'], `${name}.${property}`);
+  }
+  assert.match(byName.get('create_task').inputSchema.properties.date.description, /null.*inbox|inbox.*null/);
 });
 
 test('create_task 的 date 缺省今天，null 与 inbox 进入收集箱', async (t) => {
@@ -268,6 +286,7 @@ test('complete_task 不传 revision 也能完成，重复任务会返回 nextTas
   assert.equal(completed.isError, undefined);
   assert.equal(completed.structuredContent.task.lifecycle, 'completed');
   assert.equal(Object.hasOwn(completed.structuredContent, 'nextTask'), false);
+  assert.equal(completed.structuredContent.nextTaskCreated, false);
   assert.equal((await context.taskService.getTask(plain.id)).lifecycle, 'completed');
 
   const { task: recurring } = await context.recurringService.createTemplate({
@@ -278,7 +297,26 @@ test('complete_task 不传 revision 也能完成，重复任务会返回 nextTas
   const next = await callTool(harness, 'complete_task', { id: recurring.id });
   assert.equal(next.isError, undefined);
   assert.equal(next.structuredContent.nextTask.scheduledDate, '2026-12-04');
+  assert.equal(next.structuredContent.nextTaskCreated, true);
   assert.match(next.content[0].text, /下一次安排在 2026-12-04/);
+});
+
+test('complete_task 对含未完成子任务的父任务默认拒绝并提示 force', async (t) => {
+  const context = await createContext(t);
+  const harness = await initializedHarness(t, context);
+  const parent = await createTask(context, { title: '上线', scheduledDate: toLocalDate(new Date()) });
+  await createTask(context, { title: '回归', parentId: parent.id });
+
+  const refused = await callTool(harness, 'complete_task', { id: parent.id });
+  assert.equal(refused.isError, true);
+  assert.match(refused.content[0].text, /父任务仍有未完成子任务/);
+  assert.match(refused.content[0].text, /force: true/);
+  assert.equal((await context.taskService.getTask(parent.id)).lifecycle, 'todo');
+
+  const forced = await callTool(harness, 'complete_task', { id: parent.id, force: true });
+  assert.equal(forced.isError, undefined);
+  assert.equal(forced.structuredContent.task.lifecycle, 'completed');
+  assert.equal(forced.structuredContent.completedChildren.length, 1);
 });
 
 test('restore_task 对含已完成子任务的父任务默认拒绝，带 force 时级联恢复', async (t) => {
@@ -295,6 +333,7 @@ test('restore_task 对含已完成子任务的父任务默认拒绝，带 force 
   const refused = await callTool(harness, 'restore_task', { id: parent.id });
   assert.equal(refused.isError, true);
   assert.match(refused.content[0].text, /父任务有已完成子任务/);
+  assert.match(refused.content[0].text, /force: true/);
 
   const restored = await callTool(harness, 'restore_task', { id: parent.id, force: true });
   assert.equal(restored.isError, undefined);

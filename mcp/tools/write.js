@@ -28,8 +28,12 @@ const FORCE_PROPERTY = {
   description: '为 true 时级联处理子任务；默认 false，仅在明确确认后使用',
 };
 const DATE_PROPERTY = {
-  type: 'string',
-  description: '本地日期 YYYY-MM-DD、today、tomorrow 或 inbox；null 与 inbox 表示收集箱',
+  type: ['string', 'null'],
+  description: '本地日期 YYYY-MM-DD、today、tomorrow 或 inbox；null 或 "inbox" 表示收集箱',
+};
+const NULLABLE_CATEGORY_PROPERTY = {
+  type: ['string', 'null'],
+  description: '分类 ID 或名称；null 表示不设置分类，名称不存在时报错，不会自动创建',
 };
 
 function requireNonEmptyString(value, message) {
@@ -137,6 +141,19 @@ function createRunner(services) {
   };
 }
 
+// 父任务级联拒绝是服务层的固定业务文案；写入工具必须在此基础上告诉 AI
+// 下一步可用的参数，否则调用方只能看到“不能做”，不知道如何确认级联。
+async function withForceHint(fn, message, hint) {
+  try {
+    return await fn();
+  } catch (error) {
+    if (error?.name === 'ValidationError' && error.message === message) {
+      throw new ValidationError(`${message}；${hint}`);
+    }
+    throw error;
+  }
+}
+
 export function createWriteTools({ services }) {
   const runTool = createRunner(services);
 
@@ -150,7 +167,7 @@ export function createWriteTools({ services }) {
         startTime: { type: 'string', description: '开始时间 HH:mm，必须与 dueTime 同时提供' },
         dueTime: { type: 'string', description: '截止时间 HH:mm，必须与 startTime 同时提供' },
         priority: { type: 'string', enum: PRIORITIES, description: '优先级，缺省为 none' },
-        category: { type: 'string', description: '分类 ID 或名称；不存在时报错，不会自动创建' },
+        category: NULLABLE_CATEGORY_PROPERTY,
         tags: { type: 'array', items: { type: 'string' }, description: '标签 ID 或名称列表；不存在时报错' },
         description: { type: 'string', description: '任务描述' },
       }, ['title']),
@@ -188,7 +205,7 @@ export function createWriteTools({ services }) {
         startTime: { type: 'string', description: '开始时间 HH:mm，必须与 dueTime 同时提供' },
         dueTime: { type: 'string', description: '截止时间 HH:mm，必须与 startTime 同时提供' },
         priority: { type: 'string', enum: PRIORITIES, description: '优先级' },
-        category: { type: 'string', description: '分类 ID 或名称；传 null 清除分类' },
+        category: { ...NULLABLE_CATEGORY_PROPERTY, description: '分类 ID 或名称；传 null 清除分类' },
         tags: { type: 'array', items: { type: 'string' }, description: '标签 ID 或名称列表；空数组表示清空' },
         starred: { type: 'boolean', description: '是否星标' },
       }, ['id', 'expectedRevision']),
@@ -233,7 +250,7 @@ export function createWriteTools({ services }) {
   function completeTaskTool() {
     return {
       name: 'complete_task',
-      description: '完成一个任务；父任务有未完成子任务时需要 force 才会级联完成',
+      description: '完成一个任务；父任务有未完成子任务时需要 force 才会级联完成，nextTaskCreated 表示是否生成了下一实例',
       inputSchema: objectSchema({
         id: ID_PROPERTY,
         expectedRevision: REVISION_PROPERTY,
@@ -243,9 +260,11 @@ export function createWriteTools({ services }) {
         const id = requireNonEmptyString(params.id, 'complete_task 需要任务 ID');
         return runTool(id, async () => {
           const revision = await revisionOf(services, id, params.expectedRevision);
-          const result = await services.recurringService.complete(id, revision, {
-            force: params.force === true,
-          });
+          const result = await withForceHint(
+            () => services.recurringService.complete(id, revision, { force: params.force === true }),
+            '父任务仍有未完成子任务',
+            '如确认级联完成请传 force: true',
+          );
           const structuredContent = { task: result.task };
           if (result.completedChildren !== undefined && result.completedChildren.length > 0) {
             structuredContent.completedChildren = result.completedChildren;
@@ -253,6 +272,7 @@ export function createWriteTools({ services }) {
           if (result.nextTask !== null && result.nextTask !== undefined) {
             structuredContent.nextTask = result.nextTask;
           }
+          structuredContent.nextTaskCreated = result.nextTaskCreated === true;
           const next = result.nextTask === null || result.nextTask === undefined
             ? ''
             : `，下一次安排在 ${result.nextTask.scheduledDate}`;
@@ -278,9 +298,11 @@ export function createWriteTools({ services }) {
         const id = requireNonEmptyString(params.id, 'restore_task 需要任务 ID');
         return runTool(id, async () => {
           const revision = await revisionOf(services, id, params.expectedRevision);
-          const result = await services.subtaskService.restoreParent(id, revision, {
-            force: params.force === true,
-          });
+          const result = await withForceHint(
+            () => services.subtaskService.restoreParent(id, revision, { force: params.force === true }),
+            '父任务有已完成子任务',
+            '如确认一并恢复请传 force: true',
+          );
           const structuredContent = { task: result.task };
           if (result.restoredChildren !== undefined && result.restoredChildren.length > 0) {
             structuredContent.restoredChildren = result.restoredChildren;
@@ -300,7 +322,7 @@ export function createWriteTools({ services }) {
       description: '把任务推迟到指定日期；日期必须晚于当前计划日期',
       inputSchema: objectSchema({
         id: ID_PROPERTY,
-        date: { ...DATE_PROPERTY, description: '推迟到的本地日期 YYYY-MM-DD、today 或 tomorrow' },
+        date: { type: 'string', description: '推迟到的本地日期 YYYY-MM-DD、today 或 tomorrow' },
         expectedRevision: REVISION_PROPERTY,
       }, ['id', 'date']),
       async handler(params = {}) {
@@ -321,7 +343,7 @@ export function createWriteTools({ services }) {
   function createCategoryTool() {
     return {
       name: 'create_category',
-      description: '新建任务分类；重名时返回错误，不会修改现有分类',
+      description: '创建一个分类；允许同名，返回新分类',
       inputSchema: objectSchema({
         name: { type: 'string', description: '分类名称' },
       }, ['name']),
