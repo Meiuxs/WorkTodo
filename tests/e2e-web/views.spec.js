@@ -18,12 +18,16 @@ test('Web 设置页显示外观与快捷键，且不显示数据管理', async (
   await expect(page.locator('a[href*="welcome"]')).toHaveCount(0);
 });
 
-test('Web 主题跟随系统偏好并在设置后保留', async ({ page, webApp }) => {
-  await page.emulateMedia({ colorScheme: 'dark' });
+test('Web 主题在设置后保存并在刷新后保留', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/settings`);
-  await page.getByLabel('主题').selectOption('system');
-  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  // 用非默认值验证真实写回：默认是 system，若选 system 则无法区分“保存生效”与“本来就是默认值”。
+  await page.getByLabel('主题').selectOption('light');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+  // 再验证 system 会跟随系统偏好：模拟深色后选回跟随系统应解析为 dark。
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.getByLabel('主题').selectOption('system');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
 });
 

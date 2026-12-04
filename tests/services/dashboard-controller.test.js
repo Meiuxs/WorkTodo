@@ -461,6 +461,10 @@ test('设置页首屏渲染分区、空分类和核心事件入口', async () =>
       async getSettings() { return { theme: 'system' }; },
     },
     backupService: {},
+    capabilities: {
+      welcome: true,
+      settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
+    },
   });
 
   await view.render();
