@@ -1,6 +1,6 @@
 {
   "name": "worktodo",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
@@ -20,6 +20,7 @@
     "test:e2e": "npm run test:e2e:shared && npm run test:e2e:conflict && npm run test:e2e:web",
     "test": "npm run test:unit && npm run test:e2e",
     "serve": "node server/main.js serve",
+    "mcp": "node mcp/main.js",
     "cli": "node cli/main.js",
     "preview:edge": "node scripts/preview-edge.mjs"
   },

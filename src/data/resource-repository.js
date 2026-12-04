@@ -165,6 +165,16 @@ export class ResourceRepository {
     return links.sort((left, right) => left.position - right.position).map((link) => link.taskId);
   }
 
+  async countsForTasks() {
+    const database = await this.#getDatabase();
+    const transaction = database.transaction('taskResources', 'readonly');
+    const links = await requestResult(transaction.objectStore('taskResources').index('taskId').getAll());
+    await transactionResult(transaction);
+    const counts = {};
+    for (const link of links) counts[link.taskId] = (counts[link.taskId] ?? 0) + 1;
+    return counts;
+  }
+
   async delete(id) {
     const database = await this.#getDatabase();
     const transaction = database.transaction(['resources', 'taskResources', 'resourceBlobs'], 'readwrite');

@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import { ResourceService } from '../../src/services/resource-service.js';
 import { ValidationError } from '../../src/domain/errors.js';
+import { MAX_RESOURCE_COPY_BYTES } from '../../src/domain/resource.js';
 
 class MemoryResourceRepository {
   constructor() {
@@ -27,6 +28,11 @@ class MemoryResourceRepository {
     return [...this.links.values()].filter((link) => link.taskId === taskId).map((link) => this.resources.get(link.resourceId));
   }
   async listTaskIds(resourceId) { return [...this.links.values()].filter((link) => link.resourceId === resourceId).map((link) => link.taskId); }
+  async countsForTasks() {
+    const counts = {};
+    for (const link of this.links.values()) counts[link.taskId] = (counts[link.taskId] ?? 0) + 1;
+    return counts;
+  }
   async delete(id) { this.resources.delete(id); }
 }
 
@@ -66,4 +72,24 @@ test('文件引用可以由用户主动重新选择，并可保存副本', async
   assert.equal(updated.storageMode, 'copy');
   assert.equal(updated.fileName, '未命名文件');
   assert.equal(updated.blob.size, 3);
+});
+
+test('资料服务转发批量资料计数', async () => {
+  const { resourceService } = service();
+  const first = await resourceService.createUrl({ title: '一', url: 'https://example.com/1' });
+  const second = await resourceService.createUrl({ title: '二', url: 'https://example.com/2' });
+  await resourceService.attach('task-1', first.id);
+  await resourceService.attach('task-1', second.id);
+  await resourceService.attach('task-2', first.id);
+  assert.deepEqual(await resourceService.countsForTasks(), { 'task-1': 2, 'task-2': 1 });
+});
+
+test('文件副本超过 20 MB 时拒绝保存', async () => {
+  const { repository, resourceService } = service();
+  const oversize = new Blob([new Uint8Array(MAX_RESOURCE_COPY_BYTES + 1)]);
+  await assert.rejects(
+    () => resourceService.createFile({ file: oversize, saveCopy: true }),
+    ValidationError,
+  );
+  assert.equal(repository.resources.size, 0);
 });

@@ -17,22 +17,23 @@ test('快速新增、安排今天并完成', async ({ page, webApp }) => {
   expect(errors.filter((text) => text.includes('Content Security Policy'))).toEqual([]);
 });
 
-test('隐藏路由回退到今日', async ({ page, webApp }) => {
-  await page.goto(`${webApp.url}dashboard/#/week`);
+test('未知路由回退到今日', async ({ page, webApp }) => {
+  await page.goto(`${webApp.url}dashboard/#/unknown`);
   await expect(page.locator('#page-title')).toHaveText('今日工作');
-  await expect(page.locator('[data-route="week"]')).toBeHidden();
   await expect(page.locator('[data-route="today"]')).toBeVisible();
   await expect(page.locator('#view-root')).not.toBeEmpty();
 });
 
-test('Web 设置页只渲染分类与标签且无脚本错误', async ({ page, webApp }) => {
+test('Web 设置页渲染分类、标签、外观、快捷键与数据管理且无脚本错误', async ({ page, webApp }) => {
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto(`${webApp.url}dashboard/#/settings`);
+  await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '分类' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '标签' })).toBeVisible();
-  await expect(page.locator('#data-management')).toHaveCount(0);
-  await expect(page.locator('#clear-all-data')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
+  await expect(page.locator('#data-management')).toBeVisible();
+  await expect(page.locator('#clear-all-data')).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 

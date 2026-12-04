@@ -1,4 +1,5 @@
 import { createHttpRepositories } from '../data/http-repository.js';
+import { createHttpBackupService } from '../data/http-backup-service.js';
 import { TaskService } from '../services/task-service.js';
 import { TagService } from '../services/tag-service.js';
 import { SubtaskService } from '../services/subtask-service.js';
@@ -7,7 +8,6 @@ import { StatisticsService } from '../services/statistics-service.js';
 import { SummaryService } from '../services/summary-service.js';
 import { RecurringService } from '../services/recurring-service.js';
 import { ResourceService } from '../services/resource-service.js';
-import { BackupService } from '../services/backup-service.js';
 import { generateId } from '../shared/ids.js';
 import { mountDashboard } from '../dashboard/app.js';
 
@@ -47,10 +47,9 @@ async function main() {
       tagService: new TagService(repositories.tags),
       resourceService: new ResourceService(repositories.resources),
       settingsRepository: repositories.settings,
-      backupService: new BackupService(repositories.tasks, {
-        settingsRepository: repositories.settings,
-        resourceRepository: repositories.resources,
-        appVersion: config.version,
+      backupService: createHttpBackupService({
+        baseUrl: location.origin,
+        getConfig: loadConfig,
       }),
       csvService: null,
     },
@@ -68,10 +67,11 @@ async function main() {
       capabilities: {
         referenceFiles: false,
         badges: false,
-        resources: false,
+        resources: true,
         welcome: false,
-        views: ['today', 'inbox', 'all', 'completed', 'trash', 'settings'],
-        settingsSections: ['categories', 'tags'],
+        serverData: true,
+        views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'resources', 'all', 'completed', 'trash', 'history', 'settings'],
+        settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
       },
     },
   });

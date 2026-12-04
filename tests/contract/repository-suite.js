@@ -101,4 +101,29 @@ export function registerRepositoryContract({ label, createRepositories }) {
     assert.deepEqual(updated.tagIds, []);
     assert.equal(updated.revision, 1);
   }));
+
+  test(`${label}：批量资料计数按任务聚合`, () => withRepositories(createRepositories, async ({ tasks, resources }) => {
+    const makeTask = (id) => createTask({ title: id }, NOW, id);
+    const createEvent = (task) => ({
+      id: `e-${task.id}`, taskId: task.id, type: 'CREATE', occurredAt: NOW, detail: null,
+    });
+    const urlResource = (id) => ({
+      id, type: 'url', title: id, note: '', url: 'https://example.com/', fileName: null,
+      mimeType: null, size: null, content: null, storageMode: null, revision: 0,
+      createdAt: NOW, updatedAt: NOW, blob: null, copyIncluded: null,
+    });
+    const taskA = makeTask('count-a');
+    const taskB = makeTask('count-b');
+    const taskC = makeTask('count-c');
+    for (const task of [taskA, taskB, taskC]) await tasks.create(task, createEvent(task));
+    const first = await resources.create(urlResource('count-r1'));
+    const second = await resources.create(urlResource('count-r2'));
+    await resources.attachTask(taskA.id, first.id);
+    await resources.attachTask(taskA.id, second.id);
+    await resources.attachTask(taskB.id, first.id);
+    assert.deepEqual(await resources.countsForTasks(), {
+      [taskA.id]: 2,
+      [taskB.id]: 1,
+    });
+  }));
 }

@@ -269,6 +269,53 @@ function conflictsFor(entity, localItems, incomingItems) {
     }));
 }
 
+/* 资料同 ID 不再一律算冲突：只有 revision 或 updatedAt 真正变化时才报告，
+   避免重复导入同一份备份时把每条资料都标成冲突。 */
+function resourceConflicts(localItems, incomingItems) {
+  const incomingById = new Map(incomingItems.map((item) => [item.id, item]));
+  return localItems
+    .filter((item) => {
+      const incoming = incomingById.get(item.id);
+      return incoming !== undefined
+        && (item.revision !== incoming.revision || item.updatedAt !== incoming.updatedAt);
+    })
+    .map((item) => ({
+      entity: 'resources',
+      id: item.id,
+      local: item,
+      incoming: incomingById.get(item.id),
+    }));
+}
+
+function relationKey(item) {
+  return `${item.taskId}:${item.resourceId}`;
+}
+
+function sameRelation(local, incoming) {
+  return local.position === incoming.position && local.createdAt === incoming.createdAt;
+}
+
+/* 任务与资料的关联按 (taskId, resourceId) 逐条比较：新增、删除或位置/建立时间
+   变化都计入冲突，缺的一侧用 null 明确表达。 */
+function relationConflicts(localItems, incomingItems) {
+  const localByKey = new Map(localItems.map((item) => [relationKey(item), item]));
+  const incomingByKey = new Map(incomingItems.map((item) => [relationKey(item), item]));
+  const keys = [...new Set([...localByKey.keys(), ...incomingByKey.keys()])];
+  const conflicts = [];
+  for (const key of keys) {
+    const local = localByKey.get(key);
+    const incoming = incomingByKey.get(key);
+    if (local !== undefined && incoming !== undefined && sameRelation(local, incoming)) continue;
+    conflicts.push({
+      entity: 'taskResources',
+      id: key,
+      local: local ?? null,
+      incoming: incoming ?? null,
+    });
+  }
+  return conflicts;
+}
+
 function allConflicts(current, backup) {
   return [
     ...conflictsFor('tasks', current.tasks, backup.tasks),
@@ -276,7 +323,8 @@ function allConflicts(current, backup) {
     ...conflictsFor('events', current.events, backup.events),
     ...conflictsFor('tags', current.tags ?? [], backup.tags),
     ...conflictsFor('recurringTemplates', current.recurringTemplates ?? [], backup.recurringTemplates),
-    ...conflictsFor('resources', current.resources ?? [], backup.resources ?? []),
+    ...resourceConflicts(current.resources ?? [], backup.resources ?? []),
+    ...relationConflicts(current.taskResources ?? [], backup.taskResources ?? []),
   ];
 }
 
@@ -308,14 +356,14 @@ function mergeResources(localItems, incomingItems) {
   });
 }
 
-function importResult(snapshot, conflicts) {
+function importResult(snapshot, resourceSnapshot, warnings, conflicts) {
   return {
     taskCount: snapshot.tasks.length,
     categoryCount: snapshot.categories.length,
     eventCount: snapshot.events.length,
-    resourceCount: snapshot.resources?.length ?? 0,
-    taskResourceCount: snapshot.taskResources?.length ?? 0,
-    omittedFileCopies: snapshot.resourceCopyWarnings ?? 0,
+    resourceCount: resourceSnapshot.resources?.length ?? 0,
+    taskResourceCount: resourceSnapshot.taskResources?.length ?? 0,
+    omittedFileCopies: warnings ?? 0,
     conflicts: conflicts.map((conflict) => clone(conflict)),
   };
 }
@@ -369,14 +417,19 @@ export class BackupService {
     return JSON.stringify(snapshot, null, 2);
   }
 
-  async createBackup() {
+  async createBackup({ includeBlobs = false } = {}) {
     const snapshot = await this.#repository.exportAll();
     const resourceSnapshot = this.#resourceRepository?.exportAll
-      ? await this.#resourceRepository.exportAll()
+      ? await this.#resourceRepository.exportAll({ includeBlobs })
       : { resources: [], taskResources: [] };
+    // 目录导出只写带 Blob 的副本；storageMode 为 copy 却缺 Blob 的资源会被跳过，
+    // 必须计入警告，否则 JSON 导入后的服务器数据会静默丢失文件副本。
+    const missingCopyBlobs = resourceSnapshot.resources.filter(
+      (resource) => resource.storageMode === 'copy' && !(resource.blob instanceof Blob),
+    ).length;
     const resources = resourceSnapshot.resources.map((resource) => ({
       ...resource,
-      blob: null,
+      blob: includeBlobs && resource.blob instanceof Blob ? resource.blob : null,
       copyIncluded: resource.storageMode === 'copy' ? false : null,
     }));
     const backup = {
@@ -390,7 +443,10 @@ export class BackupService {
       recurringTemplates: snapshot.recurringTemplates ?? [],
       resources,
       taskResources: resourceSnapshot.taskResources ?? [],
-      resourceCopyWarnings: resources.filter((resource) => resource.storageMode === 'copy').length,
+      // 目录导出已写出的副本不需要警告，缺失的副本仍要计数；JSON 导出报告全部未包含的副本。
+      resourceCopyWarnings: includeBlobs
+        ? missingCopyBlobs
+        : resources.filter((resource) => resource.storageMode === 'copy').length,
       settings: (await this.#settingsRepository.getSettings()) ?? {},
     };
     await this.#saveMetadata({ lastExportedAt: backup.exportedAt });
@@ -404,11 +460,20 @@ export class BackupService {
     const currentResources = this.#resourceRepository?.exportAll
       ? await this.#resourceRepository.exportAll()
       : { resources: [], taskResources: [] };
-    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
-    return importResult(backup, conflicts);
+    const conflicts = allConflicts({
+      ...current,
+      resources: currentResources.resources,
+      taskResources: currentResources.taskResources,
+    }, backup);
+    return importResult(
+      backup,
+      { resources: backup.resources, taskResources: backup.taskResources },
+      backup.resourceCopyWarnings,
+      conflicts,
+    );
   }
 
-  async importBackup(text, mode) {
+  async importBackup(text, mode, { blobs } = {}) {
     if (!['merge', 'replace'].includes(mode)) {
       throw new ValidationError('导入模式必须是 merge 或 replace');
     }
@@ -416,7 +481,17 @@ export class BackupService {
     if (mode === 'merge') {
       return this.#mergeImport(backup);
     }
-    return this.#replaceImport(backup);
+    // 目录备份的 Blob 存放在 backup.json 之外，由调用方按资源 id 注入。
+    // 未提供 blobs 时保持 JSON 导入的原有行为。
+    const withBlobs = blobs === undefined ? backup : {
+      ...backup,
+      resources: backup.resources.map((resource) => {
+        if (resource.storageMode !== 'copy' || resource.type !== 'file') return resource;
+        const blob = blobs.get(resource.id);
+        return blob === undefined ? resource : { ...resource, blob, copyIncluded: true };
+      }),
+    };
+    return this.#replaceImport(withBlobs);
   }
 
   /* 清空全部业务数据，保留 chrome.storage.local 里的 settings。
@@ -457,7 +532,11 @@ export class BackupService {
       ? await this.#resourceRepository.exportAll({ includeBlobs: true })
       : { resources: [], taskResources: [] };
     const previousMetadata = await this.#settingsRepository.getMetadata();
-    const conflicts = allConflicts({ ...current, resources: currentResources.resources }, backup);
+    const conflicts = allConflicts({
+      ...current,
+      resources: currentResources.resources,
+      taskResources: currentResources.taskResources,
+    }, backup);
     const snapshot = {
       tasks: mergeById(current.tasks, backup.tasks, 'updatedAt'),
       categories: mergeById(current.categories, backup.categories, 'updatedAt'),
@@ -483,7 +562,7 @@ export class BackupService {
       await this.#settingsRepository.saveMetadata(previousMetadata);
       throw error;
     }
-    return importResult(snapshot, conflicts);
+    return importResult(snapshot, resourceSnapshot, backup.resourceCopyWarnings, conflicts);
   }
 
   async #replaceImport(backup) {
@@ -515,6 +594,6 @@ export class BackupService {
       await this.#settingsRepository.saveMetadata(previousMetadata);
       throw error;
     }
-    return importResult(snapshot, []);
+    return importResult(snapshot, resourceSnapshot, backup.resourceCopyWarnings, []);
   }
 }

@@ -274,8 +274,11 @@ test('通过符号链接调用 CLI 时仍执行主模块并输出版本', async 
     encoding: 'utf8',
     timeout: 60_000,
   });
+  const expectedVersion = JSON.parse(
+    await readFile(new URL('../../package.json', import.meta.url), 'utf8'),
+  ).version;
   assert.equal(result.status, 0, result.stderr || 'CLI 应退出 0');
-  assert.equal(result.stdout.trim(), '1.10.0');
+  assert.equal(result.stdout.trim(), expectedVersion);
   assert.equal(result.stderr, '');
 });
 

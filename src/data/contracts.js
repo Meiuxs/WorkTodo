@@ -7,7 +7,7 @@ export const REPOSITORY_METHODS = Object.freeze({
   tags: ['create', 'get', 'list', 'update', 'deleteAndDetach'],
   templates: ['createWithTask', 'get', 'list', 'update', 'exportAll'],
   resources: ['create', 'get', 'update', 'list', 'attachTask', 'detachTask', 'listForTask',
-    'listTaskIds', 'delete', 'exportAll', 'replaceAll'],
+    'listTaskIds', 'countsForTasks', 'delete', 'exportAll', 'replaceAll'],
   settings: ['getSettings', 'saveSettings', 'getMetadata', 'saveMetadata'],
 });
 
@@ -32,6 +32,7 @@ export const HTTP_COMMAND_METHODS = new Set([
   'tags.create', 'tags.get', 'tags.list', 'tags.update', 'tags.deleteAndDetach',
   'templates.createWithTask', 'templates.get', 'templates.list', 'templates.update',
   'resources.create', 'resources.get', 'resources.update', 'resources.list', 'resources.attachTask',
-  'resources.detachTask', 'resources.listForTask', 'resources.listTaskIds', 'resources.delete',
+  'resources.detachTask', 'resources.listForTask', 'resources.listTaskIds',
+  'resources.countsForTasks', 'resources.delete',
   'settings.getSettings', 'settings.saveSettings', 'settings.getMetadata', 'settings.saveMetadata',
 ]);

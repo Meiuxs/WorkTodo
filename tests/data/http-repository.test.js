@@ -397,3 +397,10 @@ test('适配器不暴露 exportAll 与 replaceAll', () => {
   assert.equal(repositories.resources.exportAll, undefined);
   assert.equal(repositories.resources.replaceAll, undefined);
 });
+
+test('countsForTasks 只发一次 HTTP 指令并返回对象', async () => {
+  const { repositories, calls } = createHarness(async () => success({ t1: 2, t2: 1 }));
+  assert.deepEqual(await repositories.resources.countsForTasks(), { t1: 2, t2: 1 });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].body, { repo: 'resources', method: 'countsForTasks', args: [] });
+});

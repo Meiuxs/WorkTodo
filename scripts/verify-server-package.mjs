@@ -10,7 +10,7 @@ const archivePath = path.join(repoRoot, 'dist', `WorkTodo-Server-v${manifest.ver
 const entries = readZipEntries(await readFile(archivePath));
 const names = new Set(entries.map(({ name }) => name));
 
-for (const required of ['package.json', 'cli/main.js', 'server/main.js', 'src/dashboard/index.html']) {
+for (const required of ['package.json', 'cli/main.js', 'mcp/main.js', 'server/main.js', 'src/dashboard/index.html']) {
   if (!names.has(required)) throw new Error(`服务器包缺少 ${required}`);
 }
 const forbidden = [...names].filter((name) => /^(tests|dist|node_modules)\//.test(name) || /\.spec\.js$/.test(name));

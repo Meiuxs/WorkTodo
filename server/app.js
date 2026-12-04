@@ -4,6 +4,9 @@ import { openDatabase, withTransaction } from './storage/sqlite/connection.js';
 import { createSqliteRepositories } from './storage/sqlite/index.js';
 import { createHttpServer } from './http/server.js';
 import { createCommandHandler } from './http/command.js';
+import { createBackupHandler } from './http/backup.js';
+import { createSerialQueue } from './http/serial-queue.js';
+import { readPackageVersion } from './runtime/version.js';
 import { TaskService } from '../src/services/task-service.js';
 import { SubtaskService } from '../src/services/subtask-service.js';
 import { RecurringService } from '../src/services/recurring-service.js';
@@ -18,11 +21,8 @@ import { generateId } from '../src/shared/ids.js';
 /**
  * 装配服务器应用：打开 SQLite（服务器模式）、构建仓储与服务、创建 HTTP 实例。
  * 只创建 HTTP server，不调用 listen，绑定地址由 main.js 决定。
- *
- * version 默认值与当前 package.json 的 version（1.10.0）保持一致；发布升版时
- * 由调用方传入实际版本，或在此同步更新唯一默认值。
  */
-export async function createServerApp({ dataDir, version = '1.10.0' }) {
+export async function createServerApp({ dataDir, version = readPackageVersion() }) {
   const connection = await openDatabase({ dataDir, isServer: true });
   try {
     const repositories = createSqliteRepositories({ connection });
@@ -54,16 +54,24 @@ export async function createServerApp({ dataDir, version = '1.10.0' }) {
       repositories,
       withTransaction: (fn, mode) => withTransaction(connection, fn, mode),
     };
+    const queue = createSerialQueue();
     const commandHandler = createCommandHandler({
       repositories,
       generateId,
       now: () => new Date().toISOString(),
+      queue,
+    });
+    const backupHandler = createBackupHandler({
+      backupService: services.backupService,
+      queue,
+      withTransaction: services.withTransaction,
     });
     const instance = createHttpServer({
       repositories,
       version,
       staticRoot: fileURLToPath(new URL('../src/', import.meta.url)),
       commandHandler,
+      backupHandler,
     });
 
     let closed = false;

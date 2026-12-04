@@ -153,6 +153,15 @@ export class SqliteResourceRepository {
       ORDER BY position ASC, taskId ASC`).all(resourceId).map((row) => row.taskId);
   }
 
+  async countsForTasks() {
+    const rows = this.#connection.db.prepare(
+      'SELECT taskId, COUNT(*) AS count FROM task_resources GROUP BY taskId',
+    ).all();
+    const counts = {};
+    for (const row of rows) counts[row.taskId] = Number(row.count);
+    return counts;
+  }
+
   async delete(id) {
     return withTransaction(this.#connection, async () => {
       const row = this.#connection.db.prepare('SELECT data FROM resources WHERE id = ?').get(id);

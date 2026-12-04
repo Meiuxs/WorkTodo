@@ -2,12 +2,15 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { ensurePrivateDirectory } from '../server/storage/data-dir.js';
+import { readPackageVersion } from '../server/runtime/version.js';
 import { openDatabase, withTransaction } from '../server/storage/sqlite/connection.js';
 import { createSqliteRepositories } from '../server/storage/sqlite/index.js';
 import { TaskService } from '../src/services/task-service.js';
 import { SubtaskService } from '../src/services/subtask-service.js';
 import { RecurringService } from '../src/services/recurring-service.js';
 import { TaskQueryService } from '../src/services/task-query-service.js';
+import { StatisticsService } from '../src/services/statistics-service.js';
+import { SummaryService } from '../src/services/summary-service.js';
 import { TagService } from '../src/services/tag-service.js';
 import { BackupService } from '../src/services/backup-service.js';
 import { generateId } from '../src/shared/ids.js';
@@ -34,6 +37,8 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
     generateId,
   });
   let closed = false;
+  const statistics = new StatisticsService(repositories.tasks);
+  const query = new TaskQueryService(repositories.tasks);
   return {
     dataDir,
     connection,
@@ -41,12 +46,14 @@ export async function createCliContext({ dataDir = process.env.WORKTODO_DATA_DIR
     taskService,
     subtaskService,
     recurringService,
-    query: new TaskQueryService(repositories.tasks),
+    query,
+    statistics,
+    summaryService: new SummaryService({ statistics, query }),
     tagService: new TagService(repositories.tags),
     backupService: new BackupService(repositories.tasks, {
       settingsRepository: repositories.settings,
       resourceRepository: repositories.resources,
-      appVersion: '1.10.0',
+      appVersion: readPackageVersion(),
     }),
     withTransaction: (fn, mode) => withTransaction(connection, fn, mode),
     // DatabaseSync.close() 重复调用会抛 ERR_INVALID_STATE；Task 18 的命令

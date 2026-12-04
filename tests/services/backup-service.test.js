@@ -869,3 +869,266 @@ test('清除所有数据在未注入资源仓库时同样可用', async () => {
     restoreChrome();
   }
 });
+
+test('资源冲突按 revision 或 updatedAt 变化判断，相同版本与时间不冲突', async () => {
+  const unchanged = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [],
+    resourceCopyWarnings: 0,
+  });
+  const unchangedHarness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [],
+  });
+  try {
+    const preview = await unchangedHarness.backup.previewImport(JSON.stringify(unchanged));
+    assert.deepEqual(preview.conflicts.filter(({ entity }) => entity === 'resources'), []);
+  } finally {
+    unchangedHarness.restoreChrome();
+  }
+
+  for (const incomingResource of [
+    { ...BASE_RESOURCE, revision: 1 },
+    { ...BASE_RESOURCE, updatedAt: LATER },
+  ]) {
+    const incoming = backupFile({
+      resources: [incomingResource],
+      taskResources: [],
+      resourceCopyWarnings: 0,
+    });
+    const harness = createBackupServiceWithResources({
+      storage: new InMemoryStorageArea(),
+      resources: [BASE_RESOURCE],
+      taskResources: [],
+    });
+    try {
+      const preview = await harness.backup.previewImport(JSON.stringify(incoming));
+      const merged = await harness.backup.importBackup(JSON.stringify(incoming), 'merge');
+      const resourceConflicts = (result) => result.conflicts
+        .filter(({ entity }) => entity === 'resources')
+        .map(({ entity, id, local, incoming: value }) => ({
+          entity,
+          id,
+          localRevision: local.revision,
+          localUpdatedAt: local.updatedAt,
+          incomingRevision: value.revision,
+          incomingUpdatedAt: value.updatedAt,
+        }));
+
+      const expected = [{
+        entity: 'resources',
+        id: RESOURCE_ID,
+        localRevision: 0,
+        localUpdatedAt: NOW,
+        incomingRevision: incomingResource.revision,
+        incomingUpdatedAt: incomingResource.updatedAt,
+      }];
+      assert.deepEqual(resourceConflicts(preview), expected);
+      assert.deepEqual(resourceConflicts(merged), expected);
+    } finally {
+      harness.restoreChrome();
+    }
+  }
+});
+
+test('taskResources 关联新增与删除逐条产生冲突，相同关联不冲突', async () => {
+  const localLink = { taskId: SAME_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incomingLink = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incoming = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [incomingLink],
+    resourceCopyWarnings: 0,
+  });
+  const harness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [localLink],
+  });
+  try {
+    const preview = await harness.backup.previewImport(JSON.stringify(incoming));
+    const merged = await harness.backup.importBackup(JSON.stringify(incoming), 'merge');
+    const relationConflicts = (result) => result.conflicts
+      .filter(({ entity }) => entity === 'taskResources')
+      .map(({ id, local, incoming: value }) => ({ id, local, incoming: value }))
+      .sort((left, right) => left.id.localeCompare(right.id));
+
+    const expected = [
+      { id: `${OTHER_ID}:${RESOURCE_ID}`, local: null, incoming: incomingLink },
+      { id: `${SAME_ID}:${RESOURCE_ID}`, local: localLink, incoming: null },
+    ].sort((left, right) => left.id.localeCompare(right.id));
+    assert.deepEqual(relationConflicts(preview), expected);
+    assert.deepEqual(relationConflicts(merged), expected);
+  } finally {
+    harness.restoreChrome();
+  }
+
+  const sameLink = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const sameHarness = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [BASE_RESOURCE],
+    taskResources: [sameLink],
+  });
+  try {
+    const preview = await sameHarness.backup.previewImport(JSON.stringify(incoming));
+    assert.deepEqual(preview.conflicts.filter(({ entity }) => entity === 'taskResources'), []);
+  } finally {
+    sameHarness.restoreChrome();
+  }
+});
+
+test('createBackup 默认丢弃副本，includeBlobs 时携带 Blob 并对缺失副本计数', async () => {
+  const blob = new Blob(['本地副本'], { type: 'text/plain' });
+  const resource = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'note.txt',
+    mimeType: 'text/plain',
+    size: blob.size,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob,
+  };
+  const { backup, restoreChrome } = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [resource],
+    taskResources: [],
+  });
+  try {
+    const jsonBackup = await backup.createBackup();
+    assert.equal(jsonBackup.resources[0].blob, null);
+    assert.equal(jsonBackup.resources[0].copyIncluded, false);
+    assert.equal(jsonBackup.resourceCopyWarnings, 1);
+
+    const directoryBackup = await backup.createBackup({ includeBlobs: true });
+    assert.ok(directoryBackup.resources[0].blob instanceof Blob);
+    assert.equal(await directoryBackup.resources[0].blob.text(), '本地副本');
+    assert.equal(directoryBackup.resources[0].copyIncluded, false);
+    assert.equal(directoryBackup.resourceCopyWarnings, 0);
+  } finally {
+    restoreChrome();
+  }
+});
+
+test('includeBlobs 只为缺失 Blob 的 copy 资料计数警告', async () => {
+  const blob = new Blob(['本地副本'], { type: 'text/plain' });
+  const withBlob = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'with-blob.txt',
+    mimeType: 'text/plain',
+    size: blob.size,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob,
+  };
+  const withoutBlob = {
+    ...withBlob,
+    id: OTHER_ID,
+    fileName: 'without-blob.txt',
+    size: 5,
+    blob: null,
+  };
+  const { backup, restoreChrome } = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [withBlob, withoutBlob],
+    taskResources: [],
+  });
+  try {
+    const directoryBackup = await backup.createBackup({ includeBlobs: true });
+    assert.equal(directoryBackup.resourceCopyWarnings, 1);
+    assert.ok(directoryBackup.resources.find(({ id }) => id === RESOURCE_ID).blob instanceof Blob);
+    assert.equal(directoryBackup.resources.find(({ id }) => id === OTHER_ID).blob, null);
+
+    const jsonBackup = await backup.createBackup();
+    assert.equal(jsonBackup.resourceCopyWarnings, 2);
+  } finally {
+    restoreChrome();
+  }
+});
+
+test('导入结果返回资料与关联计数，merge 与 replace 一致', async () => {
+  const link = { taskId: OTHER_ID, resourceId: RESOURCE_ID, position: 0, createdAt: NOW };
+  const incoming = backupFile({
+    resources: [BASE_RESOURCE],
+    taskResources: [link],
+    resourceCopyWarnings: 0,
+  });
+  for (const mode of ['merge', 'replace']) {
+    const { backup, resourceRepository, restoreChrome } = createBackupServiceWithResources({
+      storage: new InMemoryStorageArea(),
+      resources: [],
+      taskResources: [],
+    });
+    try {
+      const result = await backup.importBackup(JSON.stringify(incoming), mode);
+      assert.equal(result.resourceCount, 1, `${mode} resourceCount`);
+      assert.equal(result.taskResourceCount, 1, `${mode} taskResourceCount`);
+      assert.equal(result.omittedFileCopies, 0, `${mode} omittedFileCopies`);
+      assert.equal(resourceRepository.resources.length, 1);
+      assert.equal(resourceRepository.taskResources.length, 1);
+    } finally {
+      restoreChrome();
+    }
+  }
+});
+
+test('importBackup replace 按资源 id 注入目录 Blob，缺失时保留未包含状态', async () => {
+  const resource = {
+    ...BASE_RESOURCE,
+    type: 'file',
+    url: null,
+    fileName: 'note.txt',
+    mimeType: 'text/plain',
+    size: 5,
+    storageMode: 'copy',
+    copyIncluded: false,
+    blob: null,
+  };
+  const incoming = backupFile({
+    resources: [
+      resource,
+      // 非 file 资源即使误标 copy，也不应接受目录注入的 Blob。
+      { ...BASE_RESOURCE, id: OTHER_ID, storageMode: 'copy', blob: null },
+    ],
+    taskResources: [],
+    resourceCopyWarnings: 0,
+  });
+
+  const injected = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [],
+    taskResources: [],
+  });
+  try {
+    const blob = new Blob(['附件内容'], { type: 'text/plain' });
+    await injected.backup.importBackup(JSON.stringify(incoming), 'replace', {
+      blobs: new Map([
+        [RESOURCE_ID, blob],
+        [OTHER_ID, new Blob(['不应注入'], { type: 'text/plain' })],
+      ]),
+    });
+    const storedFile = injected.resourceRepository.resources.find(({ id }) => id === RESOURCE_ID);
+    assert.equal(await storedFile.blob.text(), '附件内容');
+    const storedUrl = injected.resourceRepository.resources.find(({ id }) => id === OTHER_ID);
+    assert.equal(storedUrl.blob, null);
+  } finally {
+    injected.restoreChrome();
+  }
+
+  const missing = createBackupServiceWithResources({
+    storage: new InMemoryStorageArea(),
+    resources: [],
+    taskResources: [],
+  });
+  try {
+    await missing.backup.importBackup(JSON.stringify(incoming), 'replace', { blobs: new Map() });
+    const [stored] = missing.resourceRepository.resources;
+    assert.equal(stored.copyIncluded, false);
+    assert.equal(stored.blob, null);
+  } finally {
+    missing.restoreChrome();
+  }
+});

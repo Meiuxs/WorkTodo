@@ -27,7 +27,7 @@ function resourceEmptyStateMarkup() {
   return `<div class="empty-state empty-state--art resource-empty-state">${emptyStateArt('folder')}<p class="empty-state__title">还没有资料</p><p class="empty-state__text">保存链接、文件或文本片段，之后再关联任务。</p><button type="button" class="button-primary empty-state__action" data-resource-create>立即添加第一份资料</button></div>`;
 }
 
-export function createResourcesView({ root, resourceService, query, onError, confirmAction }) {
+export function createResourcesView({ root, resourceService, query, onError, confirmAction, referenceFiles = true }) {
   let text = '';
   let type = 'all';
   let renderVersion = 0;
@@ -78,7 +78,7 @@ export function createResourcesView({ root, resourceService, query, onError, con
         createForm.querySelector('[data-url-field]').hidden = selected !== 'url';
         createForm.querySelector('[data-snippet-field]').hidden = selected !== 'snippet';
         createForm.querySelector('[data-file-field]').hidden = selected !== 'file' || editingResource !== null;
-        createForm.querySelector('[data-copy-field]').hidden = selected !== 'file' || editingResource !== null;
+        createForm.querySelector('[data-copy-field]').hidden = !referenceFiles || selected !== 'file' || editingResource !== null;
         fileCurrent.hidden = !(editingResource !== null && selected === 'file');
       };
       let createTrigger = null;
@@ -150,7 +150,12 @@ export function createResourcesView({ root, resourceService, query, onError, con
             } else if (selected === 'file') {
               const file = resourceFile.files?.[0];
               if (file === undefined) throw new ValidationError('请选择本地文件');
-              await resourceService.createFile({ ...input, file, saveCopy: createForm.querySelector('[data-resource-copy]').checked });
+              await resourceService.createFile({
+                ...input,
+                file,
+                // Web 端不能只记路径，必须把文件本身保存为副本。
+                saveCopy: referenceFiles ? createForm.querySelector('[data-resource-copy]').checked : true,
+              });
             }
           } catch (error) {
             // 校验错误留在表单里，只让真正意外的失败冒泡到全局提示。
@@ -232,7 +237,11 @@ export function createResourcesView({ root, resourceService, query, onError, con
           const file = input.files?.[0];
           if (file === undefined) return;
           runViewAction(async () => {
-            await resourceService.replaceFile(button.closest('[data-resource-id]').dataset.resourceId, file, false);
+            await resourceService.replaceFile(
+              button.closest('[data-resource-id]').dataset.resourceId,
+              file,
+              !referenceFiles,
+            );
             await this.render(signal);
           }, { signal, onError });
         }, { once: true });

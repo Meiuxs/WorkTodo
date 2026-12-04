@@ -92,6 +92,10 @@ export class ResourceService {
     return this.#repository.listTaskIds(resourceId);
   }
 
+  async countsForTasks() {
+    return this.#repository.countsForTasks();
+  }
+
   async remove(id, { force = false } = {}) {
     const taskIds = await this.#repository.listTaskIds(id);
     if (taskIds.length > 0 && !force) {

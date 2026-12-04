@@ -17,9 +17,9 @@ Windows 下 E2E 默认使用 Microsoft Edge。可通过 `PLAYWRIGHT_CHANNEL` 指
 
 测试证据见 `docs/testing/v1.0-test-matrix.md`，发布验收记录见 `docs/acceptance/v1.0-checklist.md`。
 
-## 本地 Web 与 CLI
+## 本地 Web、CLI 与 MCP
 
-服务器与 CLI 要求 Node.js 24+，运行时零第三方依赖；stdio MCP 计划在 P2 提供，P1 不包含 `mcp/` 目录。Web 工作台与 CLI 读写同一个服务器侧 SQLite 数据库：
+服务器、CLI 与 MCP 要求 Node.js 24+，运行时零第三方依赖。Web 工作台、CLI 与 MCP 读写同一个服务器侧 SQLite 数据库：
 
 ```bash
 # 仓库内开发
@@ -33,9 +33,44 @@ node cli/main.js add "写周报" --date today
 node cli/main.js list today
 ```
 
-当前 `import` 只读取单个备份 JSON 文件；目录备份导入计划在 P3 提供，并会要求显式 `--replace`。
+数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`；可用 `WORKTODO_DATA_DIR` 覆盖。
 
-HTTP 只监听回环地址。扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
+### Web 工作台
+
+- 工作台复用扩展的今日、收集箱、全部、已完成、回收站、本周、月历、工作记录、资料收集箱和设置视图；资料支持网页链接、文本片段与本地文件副本。
+- Web 端在设置中提供 JSON 备份的导入与导出；导入分为合并和覆盖，覆盖前会建立本机恢复点。Web 导入通过 HTTP 备份端点执行，服务器运行期间即可使用。
+- 扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
+
+### 目录备份
+
+- `worktodo export --dir <目录>` 生成目录备份：`backup.json` 保存任务与资料元数据，`blobs/` 保存文件副本。
+- `worktodo import <目录> --replace` 导入目录备份。目录导入会整库替换，必须显式传入 `--replace`。
+- 导入时校验资料 ID 白名单与路径包含关系，拒绝符号链接和超过 20MB 的副本文件；缺失的文件副本会列入结果的 `missingBlobs`，不阻断导入。
+- 单文件备份继续使用 `worktodo export <文件>` 与 `worktodo import <文件>`；单文件导入默认合并，传 `--replace` 时覆盖。
+
+### MCP
+
+stdio MCP 与 CLI 一样直接打开 SQLite，不经 HTTP。注册到 Claude Code：
+
+```bash
+claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
+```
+
+仓库内也可用 `npm run mcp`；解压后的服务器包使用 `node mcp/main.js`。全局安装或 `npm link` 后可用 `worktodo mcp`。配置客户端时请直接使用 `node mcp/main.js` 或已安装后的 `worktodo mcp`，不要把 `npm run mcp` 当作客户端启动命令：npm 会向 stdout 打印横幅，污染协议流。MCP 进程的 stdout 只输出 JSON-RPC 协议消息，所有日志写 stderr，启动时不输出任何内容。
+
+工具清单（21 个）：
+
+- 查询：`list_today`、`list_inbox`、`list_week`、`list_completed`、`search_tasks`、`get_task`、`list_subtasks`、`list_categories`、`list_tags`、`get_summary`。
+- 写入：`create_task`、`update_task`、`start_task`、`complete_task`、`cancel_task`、`trash_task`、`restore_task`、`untrash_task`、`postpone_task`、`create_category`、`create_tag`。
+
+`update_task` 必须携带 `expectedRevision`，避免静默覆盖用户编辑；状态推进工具的 `expectedRevision` 可省略，省略时读取最新 revision，但仍可能因并发写入返回冲突。冲突返回 `isError: true`，内容包含最新任务、最新 revision 与重试说明。`complete_task` 的 `force` 用于确认级联完成未完成子任务，`restore_task` 的 `force` 用于确认级联恢复已完成子任务。
+
+### 导入方式与服务器状态
+
+- CLI 导入会直接改写 SQLite，执行前必须停止服务器。
+- MCP 与 CLI 一样直连 SQLite，但只提供查询与任务写入工具，不提供导入、导出或清空数据。
+- Web 端导入通过服务器 HTTP 备份端点执行，服务器运行期间即可使用。
+- HTTP 只监听回环地址。
 
 > 注意：Node 24 与 `node:sqlite` 在 UOS/ARM64 目标环境验证通过前，服务器包只作为开发预览，不列为可用发布物。
 

@@ -1,6 +1,7 @@
 import { HTTP_COMMAND_METHODS } from '../../src/data/contracts.js';
 import { ValidationError } from '../../src/domain/errors.js';
 import { createTaskEvent } from '../../src/domain/task-event.js';
+import { createSerialQueue } from './serial-queue.js';
 
 /**
  * 创建 HTTP 仓储指令处理器。
@@ -10,8 +11,12 @@ import { createTaskEvent } from '../../src/domain/task-event.js';
  * promise 链把“进入指令 → 完成指令”整体排队：只有前一条指令 settle 后，下一条
  * 才开始执行。链上单个失败不会中断后续指令。
  */
-export function createCommandHandler({ repositories, now = () => new Date().toISOString(), generateId }) {
-  let tail = Promise.resolve();
+export function createCommandHandler({
+  repositories,
+  now = () => new Date().toISOString(),
+  generateId,
+  queue = createSerialQueue(),
+}) {
 
   function execute({ repo, method, args }) {
     const key = `${repo}.${method}`;
@@ -48,10 +53,7 @@ export function createCommandHandler({ repositories, now = () => new Date().toIS
   }
 
   return function handle(command) {
-    const run = tail.then(() => execute(command));
-    // 队列尾部吞掉错误，避免一次失败让后续指令永远无法执行；调用方仍拿到原始 rejection。
-    tail = run.catch(() => {});
-    return run;
+    return queue.run(() => execute(command));
   };
 }
 

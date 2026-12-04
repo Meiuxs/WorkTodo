@@ -68,7 +68,7 @@ WorkTodo 目前是一个 Manifest V3 浏览器扩展：界面在 Popup 与 Dashb
 3. **业务规则只有一份。** `src/domain/` 与 `src/services/` 被四种运行时复用；差异只存在于仓储实现与运行时适配。
 4. **扩展是独立离线副本。** 扩展不依赖服务器；两端通过备份 JSON 手工迁移，界面必须明确说明这一点。
 5. **默认安全。** 只监听回环地址、启动即生成 token、严格校验来源与 Host、静态资源白名单、请求体限额。
-6. **导入必须可恢复。** 服务器导入在单一写事务内完成，且导入前必须停止服务器，避免覆盖并发编辑。
+6. **导入必须可恢复。** 服务器导入在单一写事务内完成；CLI 与目录导入执行前必须停止服务器，避免覆盖并发编辑；Web 导入通过服务器 HTTP 备份端点在运行中执行（见 §12.1）。
 
 ## 4. 架构总览
 
@@ -152,14 +152,14 @@ tests/
 
 ### 6.1 端口范围
 
-端口由现有仓储类的公开方法定义，共 49 个方法：
+端口由现有仓储类的公开方法定义，共 50 个方法（含 `ResourceRepository.countsForTasks`）：
 
 | 端口 | 方法数 | 关键语义 |
 | --- | --- | --- |
 | `TaskRepository` | 24 | 任务、分类、事件的原子写入；`revision` 乐观并发；搜索索引 |
 | `TagRepository` | 5 | 标签唯一名称；删除标签时批量移除任务的 `tagIds` 并递增 revision |
 | `RecurringTemplateRepository` | 5 | 模板与首个实例同事务创建 |
-| `ResourceRepository` | 11 | 资料、任务关联、文件副本 Blob |
+| `ResourceRepository` | 12 | 资料、任务关联、文件副本 Blob、任务资料数量统计 |
 | `SettingsRepository` | 4 | 设置与元数据的键值存取 |
 
 `data/contracts.js` 不引入运行时逻辑，只集中描述：
@@ -496,7 +496,7 @@ ORDER BY id ASC;
 - `repo` 允许值：`tasks`、`tags`、`templates`、`resources`、`settings`。
 - `POST` 必须使用 `Content-Type: application/json`，否则返回 415；避免表单型跨源请求绕过预检。
 - `method` 必须在显式白名单内；未知方法返回 400。
-- 白名单按 Web 实际使用枚举，不追求覆盖全部 49 个方法；`replaceAll`、带 Blob 的 `exportAll` 与导入导出方法不暴露给 HTTP，避免把整库替换能力开放给页面。
+- 白名单按 Web 实际使用枚举，不追求覆盖全部 50 个方法；`replaceAll`、带 Blob 的 `exportAll` 与导入导出方法不暴露给 HTTP，避免把整库替换能力开放给页面。
 - 成功：`{"ok": true, "result": ...}`；`undefined` 序列化为 `null`。
 - 失败：`{"ok": false, "error": {"name": "...", "code": "...", "message": "...", "taskId": "..."}}`。
 
@@ -589,7 +589,7 @@ runtime = {
 ### 9.3 能力差异
 
 - Web 端隐藏「引用本机路径」的资料模式，只提供 URL、文本片段、上传副本（资料视图在 P2 才开放，P1 隐藏入口）。
-- Web 端不显示扩展徽标相关逻辑；`nav-badges` 仍在页面内计算。
+- Web 端不显示扩展徽标相关逻辑；通过 `capabilities.badges` 关闭导航角标计算，避免额外请求；扩展端保持不变。
 - Web P1 隐藏「资料收集箱」入口与 `hasResources` 过滤；`getResourceCounts` 返回空 Map，避免对每个任务发一次 HTTP 请求。P2 增加批量计数命令，禁止逐任务 N+1。
 - Web P1 按 `capabilities.views` 隐藏导航按钮（明天、本周、月历、资料收集箱、工作记录），并禁用对应快捷键；用户直接访问这些 hash 时回退到今日。设置页只保留分类与标签管理；隐藏备份导入导出、主题、欢迎页入口（`welcome` 能力为 `false`，避免链接到 404）。
 - Web 端导入导出在 P2 通过服务器提供；P1 走 CLI。
@@ -662,7 +662,7 @@ runtime = {
 - `get_task`：`{ id }`
 - `list_subtasks`：`{ parentId }`
 - `list_categories`：`{}`；`list_tags`：`{}`
-- `get_summary`：`{ period: "week" | "month", date? }`
+- `get_summary`：`{ period?: "week" | "month", date? }`；`period` 缺省为 `month`
 
 写入类：
 
@@ -678,7 +678,7 @@ runtime = {
 
 - `update_task` 必须携带 `expectedRevision`，避免 AI 静默覆盖用户编辑。
 - 状态推进的 `expectedRevision` 可选；缺省时读取最新 revision 后提交，仍可能因并发写入返回冲突。
-- `complete_task` 与 `restore_task` 复用 `RecurringService.complete` 与 `SubtaskService.restoreParent`，与 Dashboard 行为一致；父任务有未完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联。
+- `complete_task` 与 `restore_task` 复用 `RecurringService.complete` 与 `SubtaskService.restoreParent`，与 Dashboard 行为一致。`complete_task` 的 `force` 针对父任务的未完成子任务：父任务仍有未完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联完成。`restore_task` 的 `force` 针对父任务的已完成子任务：父任务仍有已完成子任务时返回需要 `force` 的错误，AI 明确选择后才级联恢复。
 - `create_task` 的 `date` 缺省为今天；`date: null` 或 `"inbox"` 表示收集箱。`category` 与 `tags` 按名称或 ID 解析，名称不存在时报错，不自动创建。
 - 日期缺省为进程本地「今天」；工具结果中回显实际使用的日期。
 - 冲突返回 `isError: true`，内容包含最新任务、最新 revision 与可重试说明。
@@ -706,7 +706,8 @@ claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 
 - `worktodo import backup.json`：按扩展兼容 JSON 处理，不恢复文件副本，支持 `--merge` 与 `--replace`。
 - `worktodo import <dir>`：读取目录内的 `backup.json` 与 `blobs/`，要求显式 `--replace`；P1 不为目录备份实现 merge，避免「元数据已合并、副本只合并一半」。
-- **两种导入都要求服务器停止**：存在存活 `server.lock` 时拒绝执行。`replaceAll` 没有 revision 校验，服务器运行时导入会静默覆盖并发编辑。
+- Web 端导入由服务器进程内执行，不要求为导入停止服务器；服务器使用外层 `BEGIN IMMEDIATE` 事务完成导入，提交前其他进程的写入会等待或按重试策略返回忙碌错误。
+- CLI/MCP 直接打开数据库的导入仍必须在服务器停止时执行。Web 导入期间请避免用 CLI/MCP 写同一数据目录；跨进程写入无法由服务器的 HTTP 串行队列协调。
 - 服务器侧导入用外层 `withTransaction` 包裹任务、资料、设置与索引写入，保证崩溃原子性；扩展侧保持现有补偿回滚。
 - 迁移路径：扩展「设置 → 导出备份」→ `worktodo import <file> --replace`。
 - 导入过程复用 `BackupService.validateBackup` 与现有 merge/replace 逻辑；目录导入在验证后由服务器侧补充 Blob 并调用 `ResourceRepository.replaceAll`。
@@ -716,7 +717,7 @@ claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
 
 - 扩展兼容 JSON 继续由 `BackupService.createBackup()` 生成；扩展侧保持现状。
 - 服务器导出的任务、资料元数据、设置与 `resource_blobs` 在同一个只读事务内读取，确保来自同一时刻；目录备份在同一事务内复制 `blobs/`。`backup()` 只用于迁移前的整库快照，不用于日常导出。
-- 目录备份包含文件副本时，`resourceCopyWarnings` 必须为 0；扩展兼容 JSON 才按 `storageMode === 'copy'` 计数。
+- 目录备份包含全部文件副本时，`resourceCopyWarnings` 必须为 0；`storageMode = "copy"` 但服务器上没有 Blob 的资料按缺失数计入 `resourceCopyWarnings`，导入侧再以 `missingBlobs` 列出具体资料。扩展兼容 JSON 仍按 `storageMode === 'copy'` 计数。
 - `previewImport` 的冲突检测纳入资源（按 ID、revision、关联关系），不能只比较任务。
 - 目录导出使用临时目录 + 原子重命名；资源 ID 必须匹配安全字符集（建议 UUID），解析后的路径必须位于 `blobs/` 内，文件名不得由用户标题派生。
 

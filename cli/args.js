@@ -1,4 +1,9 @@
-const VALUE_OPTIONS = new Set(['date', 'time', 'due-time', 'data-dir', 'expect-revision', 'port', 'host']);
+import { addLocalDays, toLocalDate } from '../src/domain/dates.js';
+
+const VALUE_OPTIONS = new Set([
+  'date', 'time', 'due-time', 'title', 'description', 'priority', 'category', 'tags',
+  'starred', 'dir', 'data-dir', 'expect-revision', 'port', 'host',
+]);
 const BOOLEAN_OPTIONS = new Set(['json', 'force', 'merge', 'replace', 'help', 'version', 'open']);
 const ALIASES = new Map([['h', 'help'], ['v', 'version']]);
 
@@ -7,6 +12,16 @@ export class UsageError extends Error {
     super(message);
     this.name = 'UsageError';
   }
+}
+
+// add 与 edit 共用同一套日期别名；CLI 内所有 `--date` 都必须经过这里，
+// 避免两个命令对 today/tomorrow/inbox 的解释出现分叉。
+export function resolveDateOption(value) {
+  const today = toLocalDate(new Date());
+  if (value === 'inbox') return null;
+  if (value === 'today') return today;
+  if (value === 'tomorrow') return addLocalDays(today, 1);
+  return value;
 }
 
 export function parseArgv(argv) {

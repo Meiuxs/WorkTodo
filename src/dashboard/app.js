@@ -58,11 +58,13 @@ export function mountDashboard({ services, runtime }) {
   const TRASH_UNDO_WINDOW = 5000;
   const TOAST_EXIT_DURATION = 180;
 
-  // Web 端没有资源能力时返回 undefined，避免逐任务发请求造成 N+1。
+  // 一次批量取回所有任务的资料数：Web 端每次调用都是一次 HTTP 请求，
+  // 不能再按任务逐个查询，否则列表越长请求越多。
   const getResourceCounts = capabilities.resources
-    ? async (tasks) => new Map(await Promise.all(tasks.map(async (task) => [
-      task.id, (await resourceService.listTaskIds(task.id)).length,
-    ])))
+    ? async () => {
+      const counts = await resourceService.countsForTasks();
+      return new Map(Object.entries(counts));
+    }
     : undefined;
 
   function dateOffset(date, days) {
@@ -289,7 +291,7 @@ export function mountDashboard({ services, runtime }) {
     week: createWeekView(viewOptions),
     month: createMonthView({ ...viewOptions, dayDialog }),
     inbox: createInboxView(viewOptions),
-    resources: createResourcesView({ ...viewOptions, resourceService }),
+    resources: createResourcesView({ ...viewOptions, resourceService, referenceFiles: capabilities.referenceFiles }),
     all: createAllTasksView({ ...viewOptions, showResourceFilter: capabilities.resources }),
     completed: createCompletedView(viewOptions),
     trash: createTrashView(viewOptions),
@@ -308,11 +310,14 @@ export function mountDashboard({ services, runtime }) {
       confirmAction,
     }),
   };
-  const navBadges = createNavBadges({
-    container: document.querySelector('.sidebar'),
-    query,
-    today: () => toLocalDate(new Date()),
-  });
+  // 能力位未启用时不做角标查询：Web 端每次渲染都要走 HTTP，没必要为隐藏入口取数。
+  const navBadges = capabilities.badges
+    ? createNavBadges({
+      container: document.querySelector('.sidebar'),
+      query,
+      today: () => toLocalDate(new Date()),
+    })
+    : { refresh() {} };
   controller = new DashboardController({
     views,
     taskService,
