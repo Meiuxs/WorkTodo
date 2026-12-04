@@ -40,7 +40,7 @@ test('startMcpServer 从输入流读取两行并输出两行合法 JSON', async 
   assert.equal(messages[0].id, 1);
   assert.equal(messages[0].result.protocolVersion, '2025-06-18');
   assert.equal(messages[1].id, 2);
-  assert.equal(messages[1].result.tools.length, 10);
+  assert.equal(messages[1].result.tools.length, 21);
   assert.ok(messages[1].result.tools.some((tool) => tool.name === 'list_today'));
 });
 

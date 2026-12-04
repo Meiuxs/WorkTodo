@@ -289,7 +289,7 @@ test('显式传入非今天日期时使用该日、该周与该区间文案', as
   assert.equal(completed.text, '该区间（2025-01-01 至 2025-01-31）没有已完成任务');
 });
 
-test('tools/list 暴露 10 个定义完整的查询工具', async () => {
+test('tools/list 包含全部定义完整的查询工具', async () => {
   const harness = createHarness({});
   await harness.server.handleMessage(INITIALIZE);
   harness.messages.length = 0;
@@ -297,7 +297,8 @@ test('tools/list 暴露 10 个定义完整的查询工具', async () => {
 
   assert.equal(harness.messages.length, 1);
   const tools = harness.messages[0].result.tools;
-  assert.deepEqual(tools.map((tool) => tool.name), TOOL_NAMES);
+  const names = tools.map((tool) => tool.name);
+  for (const name of TOOL_NAMES) assert.ok(names.includes(name), `缺少查询工具 ${name}`);
   for (const tool of tools) {
     assert.equal(typeof tool.description, 'string');
     assert.ok(tool.description.length > 0);
