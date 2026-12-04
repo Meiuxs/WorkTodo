@@ -470,10 +470,12 @@ export function createBackupHandler({ backupService, queue, withTransaction }) {
         return withTransaction(() => backupService.importBackup(body.text, body.mode), 'IMMEDIATE');
       }
       if (action === 'export') {
+        // createBackup 会写 lastExportedAt；DEFERRED 下读快照后升级写锁会
+        // 在并发写入时立即返回 SQLITE_BUSY_SNAPSHOT，因此必须 IMMEDIATE。
         return withTransaction(async () => {
           const snapshot = await backupService.createBackup();
           return backupService.serializeBackup(snapshot);
-        }, 'DEFERRED');
+        }, 'IMMEDIATE');
       }
       return withTransaction(() => backupService.clearAllData(), 'IMMEDIATE');
     });
