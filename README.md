@@ -35,11 +35,20 @@ node cli/main.js list today
 
 数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`；可用 `WORKTODO_DATA_DIR` 覆盖。
 
+完整的安装、命令示例和 AI 客户端配置见 [WorkTodo CLI 与 MCP 离线使用教程](docs/cli-mcp-tutorial.md)。
+
 ### Web 工作台
 
 - 工作台复用扩展的今日、收集箱、全部、已完成、回收站、本周、月历、总结、资料收集箱和设置视图；资料支持网页链接、文本片段与本地文件副本。
 - Web 端在设置中提供 JSON 备份的导入与导出；导入分为合并和覆盖，覆盖前会建立本机恢复点。Web 导入通过 HTTP 备份端点执行，服务器运行期间即可使用。
 - 扩展的 IndexedDB 与服务器 SQLite 是两套独立存储，只有备份 JSON 是共享契约；两者之间不做自动同步，需要手工导入导出。
+
+### 离线 npm 包（CLI 与 MCP）
+
+- `npm run package:npm` 生成 `dist/worktodo-v<version>.tgz`，包内包含 `cli/`、`mcp/`、`server/`、共享 `src/`、`LICENSE`、`README.md` 和本教程；不包含测试、其他文档或开发依赖。
+- `npm run verify:npm` 会用 `npm install --offline` 安装该 tarball，并验证 CLI 的 `add`、`list`、`done`、`doctor` 以及 MCP 的 `initialize`、`tools/list`、工具调用，同时确认 stdout 只有 JSON-RPC 协议消息。
+- 离线安装：`npm install -g --offline --no-audit --no-fund ./worktodo-v<version>.tgz`；安装后使用 `worktodo`、`worktodo mcp` 或 `worktodo serve`。需要 Node.js 24+，运行时零第三方依赖。
+- 包名 `worktodo` 与版本号来自 `manifest.json`；本仓库不依赖 npm registry，tarball 可直接拷贝到受限环境安装。
 
 ### 目录备份
 
@@ -53,10 +62,10 @@ node cli/main.js list today
 stdio MCP 与 CLI 一样直接打开 SQLite，不经 HTTP。注册到 Claude Code：
 
 ```bash
-claude mcp add worktodo -- node /path/to/worktodo/mcp/main.js
+claude mcp add worktodo -- worktodo mcp
 ```
 
-仓库内也可用 `npm run mcp`；解压后的服务器包使用 `node mcp/main.js`。全局安装或 `npm link` 后可用 `worktodo mcp`。配置客户端时请直接使用 `node mcp/main.js` 或已安装后的 `worktodo mcp`，不要把 `npm run mcp` 当作客户端启动命令：npm 会向 stdout 打印横幅，污染协议流。MCP 进程的 stdout 只输出 JSON-RPC 协议消息，所有日志写 stderr，启动时不输出任何内容。
+仓库内也可用 `npm run mcp`；解压后的服务器包使用 `node mcp/main.js`，离线 npm 包安装后使用 `worktodo mcp`。全局安装或 `npm link` 后可用 `worktodo mcp`。配置客户端时请直接使用 `node mcp/main.js` 或已安装后的 `worktodo mcp`，不要把 `npm run mcp` 当作客户端启动命令：npm 会向 stdout 打印横幅，污染协议流。MCP 进程的 stdout 只输出 JSON-RPC 协议消息，所有日志写 stderr，启动时不输出任何内容。
 
 工具清单（21 个）：
 

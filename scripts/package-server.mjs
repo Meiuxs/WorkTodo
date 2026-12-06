@@ -16,7 +16,7 @@ for (const root of ['server', 'cli', 'mcp', 'src']) {
     if (error.code !== 'ENOENT') throw error;
   }
 }
-for (const name of ['LICENSE', 'README.md']) {
+for (const name of ['LICENSE', 'README.md', 'docs/cli-mcp-tutorial.md']) {
   entries.push({ name, data: await readFile(path.join(repoRoot, name)) });
 }
 entries.push({

@@ -48,12 +48,15 @@
 - 发布包只包含 `manifest.json` 和 `src/`，不包含测试、文档、`node_modules` 或开发工具。
 - 生成的压缩包解压后，在 Chromium 的扩展管理页开启"开发者模式"，选择"加载已解压的扩展程序"，指向解压目录即可安装。
 - 修改运行时代码或 `manifest.json` 后，先运行 `npm test`，再运行 `npm run package`。
+- 使用 `npm run package:npm` 生成可离线安装的 npm 包 `dist/worktodo-v<version>.tgz`；包内只包含 `cli/`、`mcp/`、`server/`、共享 `src/`、`LICENSE`、`README.md` 与 `docs/cli-mcp-tutorial.md`，不得包含测试、`node_modules` 或开发工具。
+- 使用 `npm run verify:npm` 校验离线安装、CLI 命令、MCP 握手与工具调用，并确认 MCP stdout 只有协议消息。修改打包脚本或 CLI/MCP 后必须运行该验证。
 
 ## 多运行时
 
 - 扩展运行时不依赖 Node、npm 或网络；服务器、CLI 与 MCP 要求 Node 24+，运行时零第三方依赖。
 - 服务器数据目录：Windows `%LOCALAPPDATA%\WorkTodo`，Linux/UOS `${XDG_DATA_HOME:-~/.local/share}/worktodo`。
-- 服务器包包含 `server/`、`cli/`、`mcp/`、共享 `src/`、`LICENSE`、`README.md` 与最小化 `package.json`；扩展包仍只包含 `manifest.json` 与 `src/`。
+- 服务器包包含 `server/`、`cli/`、`mcp/`、共享 `src/`、`LICENSE`、`README.md`、`docs/cli-mcp-tutorial.md` 与最小化 `package.json`；扩展包仍只包含 `manifest.json` 与 `src/`。
+- 离线 npm 包面向 CLI/MCP 用户与 AI 客户端，包名固定为 `worktodo`，版本号取自 `manifest.json`，运行时零第三方依赖并要求 Node 24+。
 - stdio MCP 已提供：入口为 `worktodo mcp` 或 `node mcp/main.js`，提供查询与任务写入共 21 个工具，不提供导入、导出或清空数据。MCP 与 CLI 一样直接打开 SQLite，不经 HTTP；stdout 只输出协议消息，所有日志写 stderr。
 - 目录备份导入已提供：`worktodo export --dir <目录>` 与 `worktodo import <目录> --replace`；目录包含 `backup.json` 与 `blobs/`，目录导入会整库替换并强制要求 `--replace`。
 - HTTP 只监听回环地址。CLI 导入会直接改写 SQLite，执行前必须停止服务器；MCP 不提供导入/导出/清空；Web 端通过 HTTP 备份端点导入，服务器运行期间即可使用。

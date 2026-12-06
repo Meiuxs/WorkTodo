@@ -10,13 +10,13 @@ const archivePath = path.join(repoRoot, 'dist', `WorkTodo-Server-v${manifest.ver
 const entries = readZipEntries(await readFile(archivePath));
 const names = new Set(entries.map(({ name }) => name));
 
-for (const required of ['package.json', 'cli/main.js', 'mcp/main.js', 'server/main.js', 'src/dashboard/index.html']) {
+for (const required of ['package.json', 'cli/main.js', 'mcp/main.js', 'server/main.js', 'src/dashboard/index.html', 'docs/cli-mcp-tutorial.md']) {
   if (!names.has(required)) throw new Error(`服务器包缺少 ${required}`);
 }
 const forbidden = [...names].filter((name) => /^(tests|dist|node_modules)\//.test(name) || /\.spec\.js$/.test(name));
 if (forbidden.length > 0) throw new Error(`服务器包包含禁止条目：${forbidden.join(', ')}`);
 const outside = [...names].filter((name) => !/^(server|cli|mcp|src)\//.test(name)
-  && !['package.json', 'LICENSE', 'README.md'].includes(name));
+  && !['package.json', 'LICENSE', 'README.md', 'docs/cli-mcp-tutorial.md'].includes(name));
 if (outside.length > 0) throw new Error(`服务器包包含 allowlist 之外的条目：${outside.join(', ')}`);
 
 const byName = new Map(entries.map((entry) => [entry.name, entry.data.toString('utf8')]));
