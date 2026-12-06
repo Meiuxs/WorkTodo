@@ -5,6 +5,8 @@ import { createSqliteRepositories } from './storage/sqlite/index.js';
 import { createHttpServer } from './http/server.js';
 import { createCommandHandler } from './http/command.js';
 import { createBackupHandler } from './http/backup.js';
+import { createAiHandler } from './http/ai.js';
+import { createRedactingSettingsRepository } from './http/settings.js';
 import { createSerialQueue } from './http/serial-queue.js';
 import { readPackageVersion } from './runtime/version.js';
 import { TaskService } from '../src/services/task-service.js';
@@ -56,11 +58,15 @@ export async function createServerApp({ dataDir, version = readPackageVersion() 
     };
     const queue = createSerialQueue();
     const commandHandler = createCommandHandler({
-      repositories,
+      repositories: {
+        ...repositories,
+        settings: createRedactingSettingsRepository(repositories.settings),
+      },
       generateId,
       now: () => new Date().toISOString(),
       queue,
     });
+    const aiHandler = createAiHandler({ settingsRepository: repositories.settings });
     const backupHandler = createBackupHandler({
       backupService: services.backupService,
       queue,
@@ -72,6 +78,7 @@ export async function createServerApp({ dataDir, version = readPackageVersion() 
       staticRoot: fileURLToPath(new URL('../src/', import.meta.url)),
       commandHandler,
       backupHandler,
+      aiHandler,
     });
 
     let closed = false;

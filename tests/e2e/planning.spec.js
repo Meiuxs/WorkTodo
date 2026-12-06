@@ -429,35 +429,29 @@ test('月历旧月份请求失败时静默丢弃', async ({ extension }) => {
   expect(await page.locator('#toast').evaluate((element) => element.hidden)).toBe(true);
 });
 
-test('工作记录可以生成并复制规则模板总结', async ({ extension }) => {
+test('总结页可以生成本地模板并复制', async ({ extension }) => {
   const page = await openDashboard(extension);
   await page.getByLabel('记录一个新事项').fill('总结用任务');
   await page.locator('#quick-add-date').selectOption('today');
   await page.getByRole('button', { name: '记录', exact: true }).click();
   await page.getByRole('checkbox', { name: /^完成任务：/ }).first().click();
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
+  await page.getByRole('button', { name: '总结', exact: true }).click();
 
-  await expect(page.locator('.history-report-top')).toBeVisible();
-  await expect(page.locator('.history-insight')).toBeVisible();
-  await expect(page.locator('.history-rate')).toBeVisible();
-  await expect(page.locator('.report-metrics')).toBeVisible();
-  await expect(page.locator('.history-breakdown')).toBeVisible();
-  await expect(page.locator('.history-days')).toBeVisible();
-  await expect(page.locator('.history-day')).toHaveCount(7);
-  await expect(page.getByRole('button', { name: '生成本周总结', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '生成本月总结', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '生成本周总结', exact: true }).click();
-  await expect(page.getByRole('textbox', { name: '总结文本' })).toHaveValue(/实际完成/);
-  await expect(page.getByRole('textbox', { name: '总结文本' })).toHaveValue(/总结用任务/);
-  const summaryOutput = page.locator('[data-summary-output]');
-  await expect(summaryOutput).toBeVisible();
-  await expect(summaryOutput.locator('[data-summary-copy]')).toBeVisible();
-  await expect(summaryOutput.locator('[data-summary-copy]')).toHaveAttribute('aria-label', '复制总结');
-  await expect(page.locator('.summary-panel > [data-summary-copy]')).toHaveCount(0);
-  const summaryBounds = await summaryOutput.locator('#history-summary-text').boundingBox();
-  const copyBounds = await summaryOutput.locator('[data-summary-copy]').boundingBox();
-  expect(copyBounds.x).toBeGreaterThan(summaryBounds.x + summaryBounds.width - copyBounds.width - 20);
-  expect(copyBounds.y).toBeLessThan(summaryBounds.y + 48);
+  await expect(page.locator('#page-title')).toHaveText('总结');
+  await expect(page.locator('.review-hero')).toBeVisible();
+  await expect(page.locator('.review-score')).toBeVisible();
+  await expect(page.locator('.review-metrics')).toBeVisible();
+  await expect(page.locator('.review-rhythm')).toBeVisible();
+  await expect(page.locator('.rhythm-day')).toHaveCount(7);
+  await expect(page.locator('[data-ai-card]')).toBeVisible();
+  await expect(page.getByRole('button', { name: '按周', exact: true })).toHaveAttribute('aria-pressed', 'true');
+
+  await page.locator('.review-local > summary').click();
+  await page.getByRole('button', { name: '生成本期模板', exact: true }).click();
+  const localText = page.locator('[data-local-text]');
+  await expect(localText).toContainText('实际完成');
+  await expect(localText).toContainText('总结用任务');
+  await expect(page.locator('.review-local')).toHaveAttribute('open', '');
 
   await page.evaluate(() => {
     window.__copiedSummary = '';
@@ -473,14 +467,18 @@ test('工作记录可以生成并复制规则模板总结', async ({ extension }
       },
     });
   });
-  await page.getByRole('button', { name: '复制总结', exact: true }).click();
+  await page.getByRole('button', { name: '复制文本', exact: true }).click();
   await expect.poll(() => page.evaluate(() => window.__copiedSummary)).toContain('实际完成');
   await expect.poll(() => page.evaluate(() => window.__copiedSummary)).toContain('总结用任务');
 });
 
-test('较慢的旧总结请求不会覆盖新总结', async ({ extension }) => {
+test('较慢的旧本地总结请求不会覆盖新月总结', async ({ extension }) => {
   const page = await openDashboard(extension);
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
+  await page.getByLabel('记录一个新事项').fill('总结用任务');
+  await page.locator('#quick-add-date').selectOption('today');
+  await page.getByRole('button', { name: '记录', exact: true }).click();
+  await page.getByRole('checkbox', { name: /^完成任务：/ }).first().click();
+  await page.getByRole('button', { name: '总结', exact: true }).click();
   await page.evaluate(async () => {
     const { SummaryService } = await import('../services/summary-service.js');
     const originalWeekly = SummaryService.prototype.weekly;
@@ -495,31 +493,71 @@ test('较慢的旧总结请求不会覆盖新总结', async ({ extension }) => {
     };
   });
 
-  await page.getByRole('button', { name: '生成本周总结', exact: true }).click();
-  await page.getByRole('button', { name: '生成本月总结', exact: true }).click();
+  await page.locator('.review-local > summary').click();
+  await page.getByRole('button', { name: '生成本期模板', exact: true }).click();
+  await page.getByRole('button', { name: '按月', exact: true }).click();
+  await page.locator('.review-local > summary').click();
+  await page.getByRole('button', { name: '生成本期模板', exact: true }).click();
 
-  const output = page.getByRole('textbox', { name: '总结文本' });
-  await expect(output).toHaveValue(/本月总结/);
+  const output = page.locator('[data-local-text]');
+  await expect(output).toContainText('本月总结');
   await page.waitForTimeout(350);
-  await expect(output).toHaveValue(/本月总结/);
-  await expect(output).not.toHaveValue(/本周总结/);
+  await expect(output).toContainText('本月总结');
+  await expect(output).not.toContainText('本周总结');
 });
 
-test('总结面板在 390px 下可键盘生成且没有横向溢出', async ({ extension }) => {
+test('总结页在 390px 下可键盘生成本地模板且没有横向溢出', async ({ extension }) => {
   const page = await openDashboard(extension);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
+  await page.getByLabel('记录一个新事项').fill('窄屏总结任务');
+  await page.locator('#quick-add-date').selectOption('today');
+  await page.getByRole('button', { name: '记录', exact: true }).click();
+  await page.getByRole('checkbox', { name: /^完成任务：/ }).first().click();
+  await page.getByRole('button', { name: '总结', exact: true }).click();
 
-  const generate = page.getByRole('button', { name: '生成本周总结', exact: true });
+  await page.locator('.review-local > summary').focus();
+  await page.keyboard.press('Enter');
+  const generate = page.getByRole('button', { name: '生成本期模板', exact: true });
   await generate.focus();
   await page.keyboard.press('Enter');
-  await expect(page.getByRole('textbox', { name: '总结文本' })).toHaveValue(/实际完成/);
+  await expect(page.locator('[data-local-text]')).toContainText('实际完成');
 
   const overflow = await page.evaluate(() => ({
     scrollWidth: document.documentElement.scrollWidth,
     clientWidth: document.documentElement.clientWidth,
   }));
   expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.clientWidth + 1);
+});
+
+test('总结页在没有记录时给出真实空状态而不是 0%', async ({ extension }) => {
+  const page = await openDashboard(extension);
+  await page.getByRole('button', { name: '总结', exact: true }).click();
+
+  await expect(page.locator('#history-heading')).toHaveText('这周还没有完成记录');
+  await expect(page.locator('.review-score')).toHaveAttribute('aria-label', '完成率暂无计划');
+  await expect(page.locator('.review-score')).toContainText('暂无计划');
+  await expect(page.getByRole('link', { name: '去记录第一件事', exact: true })).toBeVisible();
+  await expect(page.locator('.review-ai')).toContainText('这段时间还没有计划或完成记录');
+});
+
+test('总结页支持 R 快捷键、周月切换和深链恢复', async ({ extension }) => {
+  const page = await openDashboard(extension);
+  await page.locator('#page-title').click();
+  await page.keyboard.press('r');
+
+  await expect(page.locator('#page-title')).toHaveText('总结');
+  await expect(page.getByRole('button', { name: '按周', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('#/history?');
+
+  await page.getByRole('button', { name: '按月', exact: true }).click();
+  await expect(page.getByRole('button', { name: '按月', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.heat-grid')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => location.hash)).toContain('mode=month');
+
+  await page.reload();
+  await expect(page.locator('#page-title')).toHaveText('总结');
+  await expect(page.getByRole('button', { name: '按月', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('.heat-grid')).toBeVisible();
 });
 
 test('快速切换路由时旧周视图不会覆盖当前视图', async ({ extension }) => {
@@ -556,7 +594,7 @@ test('永不结束的旧周视图不会阻塞最新导航', async ({ extension }
   await expect(page.locator('#week-heading')).toHaveCount(0);
 });
 
-test('工作记录延迟切换不会覆盖最新导航', async ({ extension }) => {
+test('总结页延迟切换不会覆盖最新导航', async ({ extension }) => {
   const page = await openDashboard(extension);
   await page.evaluate(async () => {
     const { StatisticsService } = await import('../services/statistics-service.js');
@@ -567,9 +605,9 @@ test('工作记录延迟切换不会覆盖最新导航', async ({ extension }) =
     };
   });
 
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
+  await page.getByRole('button', { name: '总结', exact: true }).click();
   await expect(page.locator('#history-heading')).toBeVisible();
-  await page.getByRole('button', { name: '按周', exact: true }).click();
+  await page.getByRole('button', { name: '按月', exact: true }).click();
   await page.getByRole('button', { name: '今天', exact: true }).click();
   await page.waitForTimeout(450);
 
@@ -578,11 +616,11 @@ test('工作记录延迟切换不会覆盖最新导航', async ({ extension }) =
   await expect(page.locator('#history-heading')).toHaveCount(0);
 });
 
-test('工作记录迟到的普通错误不会形成未处理 rejection', async ({ extension }) => {
+test('总结页迟到的普通错误不会形成未处理 rejection', async ({ extension }) => {
   const page = await openDashboard(extension);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
+  await page.getByRole('button', { name: '总结', exact: true }).click();
   await expect(page.locator('#history-heading')).toBeVisible();
   await page.evaluate(async () => {
     window.__planningErrors = [];
@@ -596,7 +634,7 @@ test('工作记录迟到的普通错误不会形成未处理 rejection', async (
     };
   });
 
-  await page.getByRole('button', { name: '按周', exact: true }).click();
+  await page.getByRole('button', { name: '按月', exact: true }).click();
   await page.getByRole('button', { name: '今天', exact: true }).click();
   await page.waitForTimeout(450);
 

@@ -21,7 +21,12 @@ if (manifest.manifest_version !== 3) throw new Error('Manifest must use Manifest
 if (JSON.stringify(manifest.permissions ?? []) !== JSON.stringify(['storage', 'alarms', 'notifications'])) {
   throw new Error('Manifest permissions must remain the explicit storage/alarms/notifications allowlist.');
 }
-if (manifest.host_permissions?.length) throw new Error('Manifest must not declare host permissions.');
+if (manifest.host_permissions?.length) throw new Error('Manifest must not declare required host permissions.');
+const allowedOptionalHosts = ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'];
+const optionalHosts = manifest.optional_host_permissions ?? [];
+if (JSON.stringify(optionalHosts) !== JSON.stringify(allowedOptionalHosts)) {
+  throw new Error('Manifest optional_host_permissions must stay limited to https, localhost and 127.0.0.1.');
+}
 const csp = manifest.content_security_policy?.extension_pages ?? '';
 if (csp !== "script-src 'self'; object-src 'self'") {
   throw new Error(`Unexpected extension CSP: ${csp}`);
@@ -54,4 +59,4 @@ for (const name of sourceEntries.filter((file) => file.endsWith('.js'))) {
   }
 }
 
-console.log(`Package verified: WorkTodo-v${manifest.version}.zip (${entries.length} allowed files, Manifest V3, CSP and permissions passed)`);
+console.log(`Package verified: WorkTodo-v${manifest.version}.zip (${entries.length} allowed files, Manifest V3, CSP and permissions passed (optional AI hosts allowlisted))`);

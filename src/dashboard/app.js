@@ -10,14 +10,14 @@ import { createInboxView } from './views/inbox-view.js';
 import { createAllTasksView } from './views/all-tasks-view.js';
 import { createCompletedView } from './views/completed-view.js';
 import { createTrashView } from './views/trash-view.js';
-import { createHistoryView } from './views/history-view.js';
+import { createSummaryView } from './views/summary-view.js';
 import { createSettingsView } from './views/settings-view.js';
 import { createShortcutHandler } from './shortcuts.js';
 import { createTriage } from './triage.js';
 import { createDayClose } from './day-close.js';
 import { createSearch } from './search.js';
 import { createNavBadges } from './nav-badges.js';
-import { readRoute, readViewSection, writeRoute, DEFAULT_ROUTE } from './hash.js';
+import { readRoute, readViewSection, writeParams, writeRoute, DEFAULT_ROUTE } from './hash.js';
 import { createResourcePicker } from './resource-picker.js';
 import { createResourcesView } from './views/resources-view.js';
 import { pickRoute } from './capabilities.js';
@@ -34,13 +34,13 @@ const routeMeta = {
   all: '全部任务',
   completed: '已完成',
   trash: '回收站',
-  history: '工作记录',
+  history: '总结',
   settings: '设置',
 };
 
 export function mountDashboard({ services, runtime }) {
   const {
-    taskService, subtaskService, recurringService, query, statistics, summaryService,
+    taskService, subtaskService, recurringService, query, statistics, summaryService, aiSummaryService,
     resourceService, settingsRepository, backupService, csvService, tagService,
     snapshotService = null,
   } = services;
@@ -407,10 +407,13 @@ export function mountDashboard({ services, runtime }) {
     tagService,
     statistics,
     summaryService,
+    aiSummaryService,
     today: () => toLocalDate(new Date()),
     onAction,
     onEdit,
     onError,
+    onNotify: (message) => showToast(message),
+    onOpenSettings: (section) => navigate('settings', { section }),
     confirmAction,
     resourceService,
     getResourceCounts,
@@ -429,7 +432,7 @@ export function mountDashboard({ services, runtime }) {
     all: createAllTasksView({ ...viewOptions, showResourceFilter: capabilities.resources }),
     completed: createCompletedView(viewOptions),
     trash: createTrashView(viewOptions),
-    history: createHistoryView(viewOptions),
+    history: createSummaryView(viewOptions),
     settings: createSettingsView({
       root,
       taskService,
@@ -444,6 +447,8 @@ export function mountDashboard({ services, runtime }) {
       onError,
       capabilities,
       confirmAction,
+      requestAiAccess: runtime.requestAiAccess ?? null,
+      aiSummaryService,
     }),
   };
   // 能力位未启用时不做角标查询：Web 端每次渲染都要走 HTTP，没必要为隐藏入口取数。
@@ -580,20 +585,35 @@ export function mountDashboard({ services, runtime }) {
     clearQuickAddDateError();
   }
 
-  async function navigate(route) {
+  const settingsSectionTargets = Object.freeze({
+    categories: 'category-heading',
+    ai: 'ai-heading',
+  });
+
+  async function navigate(route, { section = null } = {}) {
     const nextRoute = pickRoute(route, capabilities);
     // hash 是路由的唯一来源：进入某视图时把路径写回地址栏（replaceState 不触发
     // hashchange，不会与下方监听互相回环），刷新、深链、收藏都能停在当前视图。
     lastRoutePath = nextRoute;
     writeRoute(nextRoute);
+    // 设置分区深链：只写 section，不清掉当前路由；离开设置页时把残留的
+    // section 移除，避免下次打开设置又跳到上一次看的分区。
+    if (nextRoute === 'settings' && section !== null) {
+      writeParams({ section });
+    } else if (nextRoute !== 'settings' && readViewSection() !== null) {
+      writeParams({});
+    }
     document.querySelector('#page-title').textContent = routeMeta[nextRoute];
     updateQuickAddContext(nextRoute);
     markCurrentRoute(nextRoute);
     await controller.navigate(nextRoute);
-    if (nextRoute === 'settings' && readViewSection() === 'categories') {
-      const heading = root.querySelector('#category-heading');
-      heading?.scrollIntoView({ block: 'start' });
-      heading?.focus({ preventScroll: true });
+    if (nextRoute === 'settings') {
+      const target = settingsSectionTargets[section ?? readViewSection()];
+      if (target !== undefined) {
+        const heading = root.querySelector(`#${target}`);
+        heading?.scrollIntoView({ block: 'start' });
+        heading?.focus({ preventScroll: true });
+      }
     }
   }
 

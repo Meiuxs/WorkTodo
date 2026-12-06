@@ -77,17 +77,18 @@ test('Popup 成功反馈不遮挡底部日期选择', async ({ extension }) => {
   expect(positions.toastTop).toBeGreaterThanOrEqual(positions.dateOptionsBottom);
 });
 
-test('工作记录先显示结论，生成总结后再展开文本编辑区域', async ({ extension }) => {
+test('总结页先显示结论，按需展开本地模板文本', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
-  await dashboard.getByRole('button', { name: '工作记录' }).click();
+  await dashboard.getByRole('button', { name: '总结', exact: true }).click();
 
-  await expect(dashboard.getByText('先看结论，再按需生成可复制总结。')).toBeVisible();
-  await expect(dashboard.getByLabel('总结文本')).toBeHidden();
-  await expect(dashboard.getByRole('button', { name: '复制总结' })).toBeHidden();
+  await expect(dashboard.locator('.review-hero')).toBeVisible();
+  await expect(dashboard.locator('[data-ai-card]')).toBeVisible();
+  await expect(dashboard.locator('[data-local-text]')).toHaveCount(0);
 
-  await dashboard.getByRole('button', { name: '生成本周总结' }).click();
-  await expect(dashboard.getByLabel('总结文本')).toBeVisible();
-  await expect(dashboard.getByRole('button', { name: '复制总结' })).toBeVisible();
+  await dashboard.locator('.review-local > summary').click();
+  await dashboard.getByRole('button', { name: '生成本期模板', exact: true }).click();
+  await expect(dashboard.locator('[data-local-text]')).toBeVisible();
+  await expect(dashboard.getByRole('button', { name: '复制文本', exact: true })).toBeVisible();
 });
 
 test('Dashboard 导航按旅程分组且新增反馈提供工作台入口', async ({ extension }) => {

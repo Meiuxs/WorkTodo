@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { toHttpError } from './errors.js';
+import { ValidationError } from '../../src/domain/errors.js';
 import { decodeCommandArgs, encodeCommandResult } from './blob.js';
 
 const STATIC_PREFIXES = ['/dashboard/', '/domain/', '/services/', '/shared/', '/styles/', '/data/', '/web/'];
@@ -92,7 +93,7 @@ function originAllowed(origin, port) {
   return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` || origin === `http://[::1]:${port}`;
 }
 
-export function createHttpServer({ repositories, version, staticRoot, commandHandler, backupHandler, limits = {} }) {
+export function createHttpServer({ repositories, version, staticRoot, commandHandler, backupHandler, aiHandler = null, limits = {} }) {
   const token = randomBytes(32).toString('base64url');
   const rootDir = path.resolve(staticRoot);
   const rootPrefix = rootDir + path.sep;
@@ -238,6 +239,52 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
           'X-Content-Type-Options': 'nosniff',
         });
         res.end(payload);
+        return;
+      }
+      if (pathname === '/api/v1/ai/summary') {
+        if (req.method !== 'POST') {
+          json(res, 405, errorBody('METHOD', '只支持 POST'));
+          return;
+        }
+        if (req.headers['x-worktodo-token'] !== token) {
+          json(res, 401, errorBody('UNAUTHORIZED', '令牌无效'));
+          return;
+        }
+        if (!String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+          json(res, 415, errorBody('CONTENT_TYPE', '需要 application/json'));
+          return;
+        }
+        if (aiHandler === null) {
+          json(res, 503, errorBody('AI_DISABLED', '当前服务器没有启用 AI 代理'));
+          return;
+        }
+        const raw = await readBody(req, jsonBodyLimit);
+        let body;
+        try {
+          body = JSON.parse(raw);
+        } catch {
+          json(res, 400, errorBody('VALIDATION', '请求体不是合法 JSON'));
+          return;
+        }
+        if (!Array.isArray(body?.messages) || body.messages.length === 0 || body.messages.length > 8) {
+          throw new ValidationError('AI 消息格式错误');
+        }
+        let totalLength = 0;
+        const messages = body.messages.map((message) => {
+          if (
+            message === null
+            || typeof message !== 'object'
+            || !['system', 'user', 'assistant'].includes(message.role)
+            || typeof message.content !== 'string'
+          ) {
+            throw new ValidationError('AI 消息格式错误');
+          }
+          totalLength += message.content.length;
+          return { role: message.role, content: message.content };
+        });
+        if (totalLength > 60_000) throw new ValidationError('AI 消息过长');
+        const result = await aiHandler({ messages });
+        json(res, 200, { ok: true, result: result ?? null });
         return;
       }
       if (pathname.startsWith('/api/v1/backup/')) {

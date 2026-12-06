@@ -85,7 +85,7 @@ test('设置页按数据优先级排列，初始不显示数据状态且分类�
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
   await expect.poll(() => dashboard.locator('#view-root > .view-section > .section-heading h2').allTextContents())
-    .toEqual(['外观', '提醒', '数据管理', '分类', '标签', '键盘快捷键']);
+    .toEqual(['外观', '提醒', 'AI 总结', '数据管理', '分类', '标签', '键盘快捷键']);
   await expect(dashboard.locator('#data-state .data-state')).toHaveCount(0);
   await expect(dashboard.locator('.category-list .empty-state__title')).toHaveText('还没有分类');
   await expect(dashboard.locator('.category-list .empty-state__text')).toHaveText('创建后可在任务编辑器中分配。');
@@ -100,14 +100,14 @@ test('设置页用分区面板组织，危险动作独立成最下方的危险�
   await dashboard.setViewportSize({ width: 1280, height: 1000 });
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
-  // 六块分区面板，顺序与信息优先级一致（规范 §4.13）。
-  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(6);
+  // 七块分区面板，顺序与信息优先级一致（规范 §4.13）。
+  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(7);
 
   // 危险动作不在数据管理区的动作排里，而是单独成块并排在页面最后。
   await expect(dashboard.locator('#data-management .button-danger')).toHaveCount(0);
   const sections = dashboard.locator('#view-root > .view-section');
-  await expect(sections).toHaveCount(7);
-  await expect(sections.nth(6)).toHaveClass(/view-section--danger/);
+  await expect(sections).toHaveCount(8);
+  await expect(sections.nth(7)).toHaveClass(/view-section--danger/);
   await expect(dashboard.locator('.danger-zone #clear-all-data')).toBeVisible();
 
   // 危险区域用珊瑚色边界圈出，与普通面板的 --line 边界不同色。
@@ -210,8 +210,8 @@ test('快捷键清单宽屏两列、窄屏单列，语义仍是表格', async ({
 
   const table = dashboard.locator('.shortcuts-table');
   // 换列只改视觉列数：单元格与行表头角色保持，读屏仍能逐条读到快捷键。
-  await expect(table.getByRole('rowheader')).toHaveCount(7);
-  await expect(table.getByRole('cell')).toHaveCount(7);
+  await expect(table.getByRole('rowheader')).toHaveCount(8);
+  await expect(table.getByRole('cell')).toHaveCount(8);
 
   const rowTops = () => table.locator('tr').evaluateAll((rows) => rows.map((row) => Math.round(row.getBoundingClientRect().top)));
   const wideTops = await rowTops();

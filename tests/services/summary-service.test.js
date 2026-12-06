@@ -231,11 +231,35 @@ test('copyText 只写入剪贴板且不读取', async () => {
 function createHistoryRoot() {
   const elements = new Map();
   const listeners = new Map();
-  const modeButtons = ['daily', 'weekly'].map((historyMode) => {
-    const button = {
-      dataset: { historyMode },
+  function makeElement(key = '') {
+    return {
+      innerHTML: '',
+      value: '',
+      disabled: false,
+      hidden: false,
+      textContent: '',
+      dataset: {},
+      style: { setProperty() {} },
       addEventListener(type, listener) {
-        listeners.set(`mode:${historyMode}:${type}`, listener);
+        listeners.set(`${key}:${type}`, listener);
+      },
+      querySelector() {
+        return makeElement();
+      },
+      querySelectorAll() {
+        return [];
+      },
+    };
+  }
+  function elementFor(selector) {
+    if (!elements.has(selector)) elements.set(selector, makeElement(selector));
+    return elements.get(selector);
+  }
+  const modeButtons = ['week', 'month'].map((reviewMode) => {
+    const button = {
+      dataset: { reviewMode },
+      addEventListener(type, listener) {
+        listeners.set(`mode:${reviewMode}:${type}`, listener);
       },
     };
     return button;
@@ -243,70 +267,60 @@ function createHistoryRoot() {
   const root = {
     innerHTML: '',
     querySelector(selector) {
-      if (!elements.has(selector)) {
-        elements.set(selector, {
-          innerHTML: '',
-          value: '',
-          disabled: false,
-          addEventListener(type, listener) {
-            listeners.set(`${selector}:${type}`, listener);
-          },
-        });
-      }
-      return elements.get(selector);
+      return elementFor(selector);
     },
     querySelectorAll(selector) {
-      return selector === '[data-history-mode]' ? modeButtons : [];
+      return selector === '[data-review-mode]' ? modeButtons : [];
     },
   };
   return { root, listeners };
 }
 
-test('History 视图在日模式和周模式显示新增指标标签', async () => {
+function weeklySummary(overrides = {}) {
+  return {
+    completedCount: 4,
+    plannedCount: 5,
+    createdCount: 3,
+    postponedCount: 1,
+    completionRate: 0.8,
+    plannedCompletedCount: 4,
+    carriedOverCompletedCount: 2,
+    ...overrides,
+  };
+}
+
+function weeklyDays() {
+  return [
+    '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17',
+    '2026-09-18', '2026-09-19', '2026-09-20',
+  ].map((date, index) => ({
+    date,
+    completedCount: index === 3 ? 2 : 0,
+    plannedCount: index === 3 ? 3 : 0,
+    postponedCount: index === 3 ? 1 : 0,
+  }));
+}
+
+test('总结视图默认按周显示结论、关键指标和七天节奏', async () => {
   const calls = [];
   const { root, listeners } = createHistoryRoot();
-  const statistics = {
-    async daily(date) {
-      calls.push(['daily', date]);
-      return {
-        completedCount: 4,
-        plannedCount: 5,
-        createdCount: 3,
-        postponedCount: 1,
-        completionRate: 0.8,
-        plannedCompletedCount: 7,
-        carriedOverCompletedCount: 2,
-      };
-    },
-    async weekly(weekStart) {
-      calls.push(['weekly', weekStart]);
-      return {
-        completedCount: 8,
-        plannedCount: 9,
-        createdCount: 6,
-        postponedCount: 3,
-        completionRate: 8 / 9,
-        plannedCompletedCount: 11,
-        carriedOverCompletedCount: 4,
-      };
-    },
-    async weeklyDaily() {
-      return [
-        '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17',
-        '2026-09-18', '2026-09-19', '2026-09-20',
-      ].map((date) => ({
-        date,
-        completedCount: 1,
-        plannedCount: 1,
-        postponedCount: 0,
-      }));
-    },
-  };
   const view = createHistoryView({
     root,
     query: { async completed() { return []; } },
     tagService: { async list() { return []; } },
-    statistics,
+    statistics: {
+      async weekly(weekStart) {
+        calls.push(['weekly', weekStart]);
+        return weeklySummary();
+      },
+      async monthly(anchorDate) {
+        calls.push(['monthly', anchorDate]);
+        return weeklySummary({ completedCount: 20, plannedCount: 24, completionRate: 20 / 24 });
+      },
+      async weeklyDaily() {
+        return weeklyDays();
+      },
+    },
     summaryService: {},
     today: () => '2026-09-17',
     onAction() {},
@@ -315,34 +329,35 @@ test('History 视图在日模式和周模式显示新增指标标签', async () 
 
   await view.render();
 
-  assert.deepEqual(calls, [['weekly', '2026-09-14']]);
-  assert.match(root.innerHTML, /class="history-report-top"/);
-  assert.match(root.innerHTML, /class="history-insight"/);
-  assert.match(root.innerHTML, /class="history-rate"/);
-  assert.match(root.innerHTML, /class="metrics report-metrics"/);
-  assert.match(root.innerHTML, /class="history-breakdown"/);
-  assert.match(root.innerHTML, /<dt>实际完成<\/dt>/);
-  assert.match(root.innerHTML, /<dt>计划任务<\/dt>/);
-  assert.match(root.innerHTML, /<dt>新增任务<\/dt>/);
-  assert.match(root.innerHTML, /<dt>延期次数<\/dt>/);
-  assert.match(root.innerHTML, /<dt>完成率<\/dt>/);
-  assert.match(root.innerHTML, /<dt>本周计划并完成<\/dt><dd>11<\/dd>/);
-  assert.match(root.innerHTML, /<dt>历史延期到本周完成<\/dt><dd>4<\/dd>/);
-
-  await listeners.get('mode:daily:click')();
-  await new Promise((resolve) => setImmediate(resolve));
-
   assert.deepEqual(calls, [
     ['weekly', '2026-09-14'],
-    ['daily', '2026-09-17'],
+    ['weekly', '2026-09-07'],
   ]);
-  assert.match(root.innerHTML, /<dt>计划并完成<\/dt><dd>7<\/dd>/);
-  assert.match(root.innerHTML, /<dt>历史延期完成<\/dt><dd>2<\/dd>/);
+  assert.match(root.innerHTML, /class="view-section review-view"/);
+  assert.match(root.innerHTML, /class="review-hero"/);
+  assert.match(root.innerHTML, /class="review-score"/);
+  assert.match(root.innerHTML, /class="review-metrics"/);
+  assert.match(root.innerHTML, /<dt>实际完成<\/dt>/);
+  assert.match(root.innerHTML, /<dt>计划任务<\/dt>/);
+  assert.match(root.innerHTML, /<dt>计划并完成<\/dt>/);
+  assert.match(root.innerHTML, /<dt>延期次数<\/dt>/);
+  assert.match(root.innerHTML, /<dt>新增任务<\/dt>/);
+  assert.match(root.innerHTML, /<dt>历史延期完成<\/dt>/);
+  assert.match(root.innerHTML, /完成了 4 件事/);
+  assert.match(root.innerHTML, /rhythm-week/);
+  assert.equal((root.innerHTML.match(/class="rhythm-day(?: |")/g) ?? []).length, 7);
+
+  await listeners.get('mode:month:click')();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.ok(calls.some(([kind, anchor]) => kind === 'monthly' && anchor === '2026-09-17'));
+  assert.match(root.innerHTML, /heat-grid/);
+  assert.match(root.innerHTML, /完成了 20 件事/);
 });
 
-test('History 视图在没有计划时不把完成率读成 0%', async () => {
+test('总结视图在没有计划时不把完成率读成 0%', async () => {
   const { root, listeners } = createHistoryRoot();
-  const emptySummary = {
+  const empty = weeklySummary({
     completedCount: 0,
     plannedCount: 0,
     createdCount: 0,
@@ -350,15 +365,15 @@ test('History 视图在没有计划时不把完成率读成 0%', async () => {
     completionRate: null,
     plannedCompletedCount: 0,
     carriedOverCompletedCount: 0,
-  };
+  });
   const view = createHistoryView({
     root,
     query: { async completed() { return []; } },
     tagService: { async list() { return []; } },
     statistics: {
-      async weekly() { return emptySummary; },
+      async weekly() { return empty; },
+      async monthly() { return empty; },
       async weeklyDaily() { return []; },
-      async daily() { return emptySummary; },
     },
     summaryService: {},
     today: () => '2026-09-17',
@@ -367,15 +382,15 @@ test('History 视图在没有计划时不把完成率读成 0%', async () => {
   });
 
   await view.render();
-  await listeners.get('mode:daily:click')();
+  await listeners.get('mode:month:click')();
   await new Promise((resolve) => setImmediate(resolve));
 
   assert.match(root.innerHTML, /aria-label="完成率暂无计划"/);
-  assert.match(root.innerHTML, /<div class="history-rate__value">—<\/div>/);
-  assert.match(root.innerHTML, /<span>暂无计划<\/span>/);
+  assert.match(root.innerHTML, /<div class="review-score__ring" data-score="0"><span>—<\/span><\/div>/);
+  assert.match(root.innerHTML, /暂无计划/);
 });
 
-test('History 视图默认按周显示七天真实完成节奏', async () => {
+test('总结视图按周显示七天真实完成节奏并标出今天', async () => {
   const { root } = createHistoryRoot();
   const view = createHistoryView({
     root,
@@ -383,26 +398,10 @@ test('History 视图默认按周显示七天真实完成节奏', async () => {
     tagService: { async list() { return []; } },
     statistics: {
       async weekly() {
-        return {
-          completedCount: 2,
-          plannedCount: 3,
-          createdCount: 2,
-          postponedCount: 1,
-          completionRate: 2 / 3,
-          plannedCompletedCount: 2,
-          carriedOverCompletedCount: 0,
-        };
+        return weeklySummary({ completedCount: 2, plannedCount: 3, completionRate: 2 / 3, plannedCompletedCount: 2, carriedOverCompletedCount: 0 });
       },
       async weeklyDaily() {
-        return [
-          '2026-09-14', '2026-09-15', '2026-09-16', '2026-09-17',
-          '2026-09-18', '2026-09-19', '2026-09-20',
-        ].map((date, index) => ({
-          date,
-          completedCount: index === 3 ? 2 : 0,
-          plannedCount: index === 3 ? 3 : 0,
-          postponedCount: index === 3 ? 1 : 0,
-        }));
+        return weeklyDays();
       },
     },
     summaryService: {},
@@ -414,38 +413,36 @@ test('History 视图默认按周显示七天真实完成节奏', async () => {
   await view.render();
 
   assert.match(root.innerHTML, /aria-label="本周每日完成量"/);
-  assert.equal((root.innerHTML.match(/class="history-day(?: |")/g) ?? []).length, 7);
-  assert.match(root.innerHTML, /class="history-day history-day--today(?: |\")/);
+  assert.equal((root.innerHTML.match(/class="rhythm-day(?: |")/g) ?? []).length, 7);
+  assert.match(root.innerHTML, /class="rhythm-day rhythm-day--today rhythm-day--attention"/);
   assert.match(root.innerHTML, /<strong>2<\/strong>/);
   assert.match(root.innerHTML, /role="list"/);
   assert.match(root.innerHTML, /role="listitem"/);
-  assert.match(root.innerHTML, /class="history-day__status">延期 1 次<\/small>/);
+  assert.match(root.innerHTML, /class="rhythm-day__status">延期 1 次<\/small>/);
 });
 
-test('History 视图资源统计迟到后不会覆盖最新渲染', async () => {
+test('总结视图资源统计迟到后不会覆盖最新渲染', async () => {
   const { root } = createHistoryRoot();
   let releaseFirst;
   let firstStartedResolve;
   const firstStarted = new Promise((resolve) => { firstStartedResolve = resolve; });
   const firstCounts = new Promise((resolve) => { releaseFirst = resolve; });
-  let weeklyCalls = 0;
+  let currentWeekCalls = 0;
   let resourceCalls = 0;
   const view = createHistoryView({
     root,
     query: { async completed() { return []; } },
     tagService: { async list() { return []; } },
     statistics: {
-      async weekly() {
-        weeklyCalls += 1;
-        return {
-          completedCount: weeklyCalls,
+      async weekly(weekStart) {
+        if (weekStart === '2026-09-14') currentWeekCalls += 1;
+        return weeklySummary({
+          completedCount: weekStart === '2026-09-14' ? currentWeekCalls : 0,
           plannedCount: 1,
-          createdCount: 0,
-          postponedCount: 0,
           completionRate: 1,
-          plannedCompletedCount: weeklyCalls,
+          plannedCompletedCount: weekStart === '2026-09-14' ? currentWeekCalls : 0,
           carriedOverCompletedCount: 0,
-        };
+        });
       },
     },
     summaryService: {},
@@ -468,6 +465,6 @@ test('History 视图资源统计迟到后不会覆盖最新渲染', async () => 
   releaseFirst(new Map());
   await firstRender;
 
-  assert.match(root.innerHTML, /已完成 2 项/);
-  assert.doesNotMatch(root.innerHTML, /已完成 1 项/);
+  assert.match(root.innerHTML, /完成了 2 件事/);
+  assert.doesNotMatch(root.innerHTML, /完成了 1 件事/);
 });

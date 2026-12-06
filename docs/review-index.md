@@ -61,14 +61,15 @@
 - 标签、重复规则、子任务和资料能力是否仍然可达。
 - 校验失败时是否保持抽屉打开并保留输入。
 
-### 5. 工作记录
+### 5. 总结
 
-相关文件：[src/dashboard/views/history-view.js](../src/dashboard/views/history-view.js)
+相关文件：[src/dashboard/views/summary-view.js](../src/dashboard/views/summary-view.js)（`history-view.js` 保留为兼容导出）
 
 重点查看：
 
-- 是否先看到结论，再看到完成率和工作节奏。
-- 未生成总结时是否不再出现大块空白编辑区。
+- 是否先看到结论、完成率和本期节奏，再按需展开明细。
+- 本地模板是否始终可用，AI 未配置或未授权时是否有清楚的配置入口。
+- AI 生成中、失败、完成和复制反馈是否就地呈现，是否给得出重试、停止和调整配置的路径。
 - 指标是否辅助理解，而不是成为页面主角。
 
 ## 视觉与交互方向

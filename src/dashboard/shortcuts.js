@@ -8,6 +8,7 @@ export function createShortcutHandler({ navigate, focusQuickAdd, focusSearch, is
     t: () => { if (allowed('today')) navigate('today'); },
     w: () => { if (allowed('week')) navigate('week'); },
     m: () => { if (allowed('month')) navigate('month'); },
+    r: () => { if (allowed('history')) navigate('history'); },
   };
   return (event) => {
     if (event.defaultPrevented || isBlocked() || EDITABLE_TAGS.has(event.target?.tagName)) return;

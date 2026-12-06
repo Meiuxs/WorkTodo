@@ -1,5 +1,6 @@
 import { escapeHtml, runViewAction } from '../../shared/ui.js';
 import { applyTheme, THEME_SETTINGS } from '../../shared/theme.js';
+import { AI_PRESETS, DEFAULT_AI_SYSTEM_PROMPT, normalizeAiConfig } from '../../services/ai-provider.js';
 
 const INITIAL_STATE = Object.freeze({
   kind: 'idle',
@@ -214,12 +215,17 @@ export function createSettingsView({
   onNotify = () => {},
   onDataChanged = async () => {},
   onError = () => {},
-  capabilities = { welcome: false, serverData: false, settingsSections: ['appearance', 'reminders', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
+  capabilities = { welcome: false, serverData: false, settingsSections: ['appearance', 'reminders', 'ai', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
   confirmAction = async () => false,
+  requestAiAccess = null,
+  aiSummaryService = null,
 }) {
   const dataController = new DataManagementController({ backupService });
   const sections = new Set(capabilities.settingsSections);
   let categories = [];
+  let aiConfig = normalizeAiConfig();
+  let clearAiKey = false;
+  let hasAiKey = false;
 
   function dataStateMarkup(state) {
     if (state.kind === 'idle') return '';
@@ -322,6 +328,9 @@ export function createSettingsView({
     const selectedTheme = THEME_SETTINGS.includes(settings?.theme) ? settings.theme : 'system';
     const dueReminders = settings?.dueReminders !== false;
     const morningBrief = settings?.morningBrief === true;
+    aiConfig = normalizeAiConfig(settings?.aiSummary);
+    hasAiKey = settings?.aiSummary?.hasApiKey === true || aiConfig.apiKey.length > 0;
+    clearAiKey = false;
     const dataDescription = capabilities.serverData
       ? '数据保存在服务器数据目录；删除该目录会丢失数据。扩展与本工作台不自动同步。'
       : '扩展卸载会清除本地数据。重要工作请定期导出 JSON 备份。';
@@ -354,6 +363,51 @@ export function createSettingsView({
         <input type="checkbox" data-reminders-brief ${morningBrief ? 'checked' : ''}>
         <span><strong>早间摘要</strong><small>每天第一次打开工作台时，提示今天有几项待办和最近的截止时间。</small></span>
       </label>
+    </section>`);
+    }
+    if (sections.has('ai')) {
+      const presetOptions = AI_PRESETS
+        .map((preset) => `<option value="${preset.id}">${preset.label}</option>`)
+        .join('');
+      parts.push(`<section class="view-section view-section--panel ai-settings" id="ai-settings" aria-labelledby="ai-heading">
+      <div class="section-heading">
+        <div><h2 id="ai-heading" tabindex="-1">AI 总结</h2><p>可选能力。使用你自己的 OpenAI 兼容接口或 Ollama 生成工作总结；WorkTodo 不内置模型，也不会自动发送数据。</p></div>
+        <span class="ai-settings__state" data-ai-state>${aiConfig.enabled ? '已启用' : '未启用'}</span>
+      </div>
+      <label class="check-field settings-toggle">
+        <input type="checkbox" data-ai-enabled ${aiConfig.enabled ? 'checked' : ''}>
+        <span><strong>启用 AI 总结</strong><small>只有点击「生成 AI 总结」时才会联网；关闭后总结页只使用本地模板。</small></span>
+      </label>
+      <div class="ai-settings__form">
+        <label class="field">服务预设<select data-ai-preset aria-label="服务预设"><option value="">选择预设自动填充</option>${presetOptions}</select></label>
+        <div class="field-grid">
+          <label class="field">协议<select data-ai-protocol aria-label="AI 协议"><option value="openai" ${aiConfig.protocol === 'openai' ? 'selected' : ''}>OpenAI 兼容</option><option value="ollama" ${aiConfig.protocol === 'ollama' ? 'selected' : ''}>Ollama</option></select></label>
+          <label class="field">模型<input data-ai-model value="${escapeHtml(aiConfig.model)}" placeholder="例如 gpt-4o-mini" spellcheck="false"></label>
+        </div>
+        <label class="field">接口地址<input data-ai-base-url value="${escapeHtml(aiConfig.baseUrl)}" placeholder="https://api.openai.com/v1" spellcheck="false" inputmode="url"></label>
+        <label class="field">API Key <span class="field-hint">留空表示保持已保存的 Key</span><input type="password" data-ai-key autocomplete="new-password" placeholder="${hasAiKey ? '已保存，留空保持不变' : '本地服务可留空'}"></label>
+        <div class="ai-settings__key-actions"><button type="button" class="button-text" data-ai-clear-key ${hasAiKey ? '' : 'hidden'}>清除已保存的 Key</button></div>
+        <details class="ai-settings__advanced">
+          <summary>高级：自定义提示词</summary>
+          <label class="field">系统提示词<textarea data-ai-prompt rows="5" maxlength="4000">${escapeHtml(aiConfig.systemPrompt)}</textarea></label>
+          <button type="button" class="button-text" data-ai-prompt-reset>恢复默认提示词</button>
+        </details>
+        <p class="field-hint">${capabilities.serverData ? '配置保存在本机服务器数据目录；设置接口不返回明文 Key，生成时由服务器代理。' : 'API Key 只保存在本机扩展存储中；生成时直接请求你填写的地址。'}</p>
+        <div class="ai-settings__actions">
+          <button type="button" class="button-primary" data-ai-save>保存配置</button>
+          <button type="button" class="button-secondary" data-ai-test>测试连接</button>
+          <span class="ai-settings__message" data-ai-message role="status"></span>
+        </div>
+        <details class="ai-settings__help">
+          <summary>隐私与配置示例</summary>
+          <p>生成时只发送本期统计、完成清单标题和分类名，不发送任务描述、资料、文件或标签颜色。请求直接由你配置的服务处理。</p>
+          <ul>
+            <li>DeepSeek：<code>https://api.deepseek.com/v1</code>，模型 <code>deepseek-chat</code></li>
+            <li>Kimi：<code>https://api.moonshot.cn/v1</code>，模型 <code>moonshot-v1-8k</code></li>
+            <li>Ollama：协议选 Ollama，地址 <code>http://localhost:11434</code>，模型填本地已拉取的模型名</li>
+          </ul>
+        </details>
+      </div>
     </section>`);
     }
     if (sections.has('data')) {
@@ -431,6 +485,7 @@ export function createSettingsView({
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">T</kbd></th><td role="cell">回到今天</td></tr>
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">W</kbd></th><td role="cell">本周</td></tr>
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">M</kbd></th><td role="cell">月历</td></tr>
+          <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">R</kbd></th><td role="cell">打开总结页</td></tr>
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">N</kbd></th><td role="cell">聚焦快速记录输入框</td></tr>
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">F</kbd></th><td role="cell">打开全部任务并聚焦搜索框</td></tr>
           <tr role="row"><th scope="row" role="rowheader"><kbd class="kbd">D</kbd></th><td role="cell">在任务行上：展开菜单并选中改期首项</td></tr>
@@ -503,6 +558,138 @@ export function createSettingsView({
         }, { signal, onError });
       });
     }
+    const aiEnabled = root.querySelector('[data-ai-enabled]');
+    const aiStateLabel = root.querySelector('[data-ai-state]');
+    const aiMessage = root.querySelector('[data-ai-message]');
+    const aiKeyInput = root.querySelector('[data-ai-key]');
+    const aiClearKeyButton = root.querySelector('[data-ai-clear-key]');
+    const aiSaveButton = root.querySelector('[data-ai-save]');
+    const aiTestButton = root.querySelector('[data-ai-test]');
+
+    function setAiMessage(text, { error = false } = {}) {
+      if (aiMessage === null) return;
+      aiMessage.textContent = text;
+      aiMessage.dataset.tone = error ? 'error' : 'ok';
+    }
+
+    function readAiForm() {
+      const typedKey = aiKeyInput?.value.trim() ?? '';
+      const apiKey = typedKey.length > 0 ? typedKey : (clearAiKey ? '' : aiConfig.apiKey);
+      return normalizeAiConfig({
+        enabled: aiEnabled?.checked === true,
+        protocol: root.querySelector('[data-ai-protocol]')?.value,
+        baseUrl: root.querySelector('[data-ai-base-url]')?.value ?? '',
+        model: root.querySelector('[data-ai-model]')?.value ?? '',
+        apiKey,
+        systemPrompt: root.querySelector('[data-ai-prompt]')?.value ?? '',
+      });
+    }
+
+    async function persistAiConfig({ forTest = false } = {}) {
+      const next = readAiForm();
+      if (next.baseUrl.length === 0 || next.model.length === 0) {
+        setAiMessage('请先填写接口地址和模型。', { error: true });
+        return null;
+      }
+      if ((next.enabled || forTest) && typeof requestAiAccess === 'function') {
+        const granted = await requestAiAccess(next.baseUrl);
+        if (granted !== true) {
+          setAiMessage('没有获得访问该地址的权限。请重新点击保存，并在浏览器提示中允许。', { error: true });
+          return null;
+        }
+      }
+      const current = await settingsRepository.getSettings() ?? {};
+      const payload = { ...next };
+      /* Web 端读回的配置不带明文 Key；明确清除时由服务器按这个一次性标记处理。 */
+      if (capabilities.serverData && clearAiKey) payload.clearApiKey = true;
+      const keyWillBeStored = payload.apiKey.length > 0 || (hasAiKey && clearAiKey !== true);
+      await settingsRepository.saveSettings({ ...current, aiSummary: payload });
+      aiConfig = next;
+      hasAiKey = keyWillBeStored;
+      clearAiKey = false;
+      if (aiKeyInput !== null) {
+        aiKeyInput.value = '';
+        aiKeyInput.placeholder = hasAiKey ? '已保存，留空保持不变' : '本地服务可留空';
+      }
+      if (aiClearKeyButton !== null) aiClearKeyButton.hidden = hasAiKey !== true;
+      if (aiStateLabel !== null) aiStateLabel.textContent = next.enabled ? '已启用' : '未启用';
+      setAiMessage('已保存。');
+      return next;
+    }
+
+    function runAiAction(action) {
+      runViewAction(async () => {
+        try {
+          await action();
+        } catch (error) {
+          if (signal?.aborted) return;
+          setAiMessage(error?.message || '操作没有完成，请重试。', { error: true });
+        }
+      }, { signal, onError });
+    }
+
+    aiEnabled?.addEventListener('change', () => {
+      if (aiStateLabel !== null) aiStateLabel.textContent = aiEnabled.checked ? '已启用' : '未启用';
+      setAiMessage('记得点击「保存配置」让开关生效。');
+    });
+
+    root.querySelector('[data-ai-preset]')?.addEventListener('change', (event) => {
+      const preset = AI_PRESETS.find((item) => item.id === event.target.value);
+      event.target.value = '';
+      if (preset === undefined) return;
+      const protocol = root.querySelector('[data-ai-protocol]');
+      const baseUrl = root.querySelector('[data-ai-base-url]');
+      const model = root.querySelector('[data-ai-model]');
+      if (protocol !== null) protocol.value = preset.protocol;
+      if (baseUrl !== null) baseUrl.value = preset.baseUrl;
+      if (model !== null) model.value = preset.model;
+      setAiMessage(preset.baseUrl.length > 0
+        ? `已填入 ${preset.label} 的默认地址和模型，请补充 API Key 后保存。`
+        : '已切换为自定义配置，请填写接口地址和模型。');
+    });
+
+    aiClearKeyButton?.addEventListener('click', () => {
+      clearAiKey = true;
+      if (aiKeyInput !== null) {
+        aiKeyInput.value = '';
+        aiKeyInput.placeholder = '保存后将清除已保存的 Key';
+      }
+      aiClearKeyButton.hidden = true;
+      setAiMessage('保存后会清除已保存的 Key。');
+    });
+
+    root.querySelector('[data-ai-prompt-reset]')?.addEventListener('click', () => {
+      const prompt = root.querySelector('[data-ai-prompt]');
+      if (prompt !== null) prompt.value = DEFAULT_AI_SYSTEM_PROMPT;
+    });
+
+    aiSaveButton?.addEventListener('click', () => {
+      runAiAction(async () => {
+        aiSaveButton.disabled = true;
+        try {
+          await persistAiConfig();
+        } finally {
+          aiSaveButton.disabled = false;
+        }
+      });
+    });
+
+    aiTestButton?.addEventListener('click', () => {
+      runAiAction(async () => {
+        aiTestButton.disabled = true;
+        setAiMessage('正在连接 AI 服务…');
+        try {
+          const next = await persistAiConfig({ forTest: true });
+          if (next === null) return;
+          if (aiSummaryService === null) throw new Error('当前环境不支持测试连接。');
+          const result = await aiSummaryService.test({ config: next });
+          setAiMessage(result.text.length > 0 ? `连接成功：${result.text.slice(0, 40)}` : '连接成功。');
+        } finally {
+          aiTestButton.disabled = false;
+        }
+      });
+    });
+
     renderDataState(signal);
     root.querySelector('#export-backup')?.addEventListener('click', () => {
       runViewAction(() => exportBackup(signal), { signal, onError });

@@ -6,6 +6,7 @@ import { SubtaskService } from '../services/subtask-service.js';
 import { TaskQueryService } from '../services/task-query-service.js';
 import { StatisticsService } from '../services/statistics-service.js';
 import { SummaryService } from '../services/summary-service.js';
+import { AiSummaryService } from '../services/ai-summary-service.js';
 import { RecurringService } from '../services/recurring-service.js';
 import { ResourceService } from '../services/resource-service.js';
 import { generateId } from '../shared/ids.js';
@@ -15,6 +16,31 @@ async function loadConfig() {
   const response = await fetch('/api/v1/config', { cache: 'no-store' });
   if (!response.ok) throw new Error('无法读取服务器配置');
   return response.json();
+}
+
+/* Web 端不把 AI 请求放在浏览器里直连：密钥保存在本机服务器，
+   由服务器转发并统一处理超时与错误，页面只负责展示结果。 */
+async function requestServerAi(messages, signal) {
+  const config = await loadConfig();
+  const response = await fetch(`${location.origin}/api/v1/ai/summary`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-WorkTodo-Token': config.token,
+    },
+    body: JSON.stringify({ messages }),
+    signal,
+  });
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error('AI 代理返回了无法解析的响应。');
+  }
+  if (response.ok !== true || body?.ok !== true) {
+    throw new Error(body?.error?.message || `AI 代理返回错误（HTTP ${response.status}）。`);
+  }
+  return { text: body.result?.text ?? '', model: body.result?.model };
 }
 
 async function main() {
@@ -44,6 +70,10 @@ async function main() {
       query,
       statistics,
       summaryService: new SummaryService({ statistics, query }),
+      aiSummaryService: new AiSummaryService({
+        getConfig: async () => (await repositories.settings.getSettings() ?? {}).aiSummary,
+        transport: ({ messages, signal }) => requestServerAi(messages, signal),
+      }),
       tagService: new TagService(repositories.tags),
       resourceService: new ResourceService(repositories.resources),
       settingsRepository: repositories.settings,
@@ -71,9 +101,10 @@ async function main() {
         welcome: false,
         reminders: false,
         snapshots: false,
+        aiSummary: true,
         serverData: true,
         views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'resources', 'all', 'completed', 'trash', 'history', 'settings'],
-        settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
+        settingsSections: ['appearance', 'ai', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
       },
     },
   });

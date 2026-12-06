@@ -5,6 +5,7 @@ const MAP = {
   ConflictError: ['CONFLICT', 409],
   TypeError: ['VALIDATION', 400],
   BusyError: ['BUSY', 503],
+  AiError: ['AI', 502],
   ConcurrentTransactionError: ['CONFLICT', 409],
 };
 

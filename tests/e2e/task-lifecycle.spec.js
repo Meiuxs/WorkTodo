@@ -54,7 +54,7 @@ test('指定日期未填写时错误定位到日期控件并取消录入区的�
   await expect(quickAdd).not.toHaveClass(/quick-add--error/);
 });
 
-test('安排今天并完成后进入实际完成的工作记录', async ({ extension }) => {
+test('安排今天并完成后进入实际完成的总结', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await dashboard.getByLabel('记录一个新事项').fill('完成项目报价');
   await dashboard.locator('#quick-add-date').selectOption('today');
@@ -64,8 +64,8 @@ test('安排今天并完成后进入实际完成的工作记录', async ({ exten
   await dashboard.getByRole('checkbox', { name: '完成任务' }).first().click();
   await expect(dashboard.getByText('已完成任务')).toBeVisible();
 
-  await dashboard.getByRole('button', { name: '工作记录' }).click();
-  await expect(dashboard.locator('#page-title')).toHaveText('工作记录');
+  await dashboard.getByRole('button', { name: '总结', exact: true }).click();
+  await expect(dashboard.locator('#page-title')).toHaveText('总结');
   await expect(dashboard.getByRole('button', { name: '完成项目报价', exact: true })).toBeVisible();
   await expect(dashboard.getByText('实际完成', { exact: true })).toBeVisible();
 });
@@ -144,7 +144,7 @@ test('已完成任务恢复后显示为待办状态', async ({ extension }) => {
 
   const row = dashboard.locator('[data-task-id]').filter({ hasText: '恢复状态任务' });
   await row.getByRole('checkbox', { name: '完成任务' }).click();
-  await dashboard.getByRole('button', { name: '工作记录', exact: true }).click();
+  await dashboard.getByRole('button', { name: '总结', exact: true }).click();
 
   const completedRow = dashboard.locator('[data-task-id]').filter({ hasText: '恢复状态任务' });
   await completedRow.locator('summary[aria-label^="更多任务操作"]').click();

@@ -36,7 +36,7 @@ test('快速记录只在执行与整理页面出现，并匹配当前路由的�
   await expect(quickAdd).toBeVisible();
   await expect(schedule).toHaveValue('tomorrow');
 
-  for (const route of ['已完成', '回收站', '工作记录', '资料收集箱', '设置']) {
+  for (const route of ['已完成', '回收站', '总结', '资料收集箱', '设置']) {
     await dashboard.getByRole('button', { name: route, exact: true }).click();
     await expect(quickAdd).toBeHidden();
   }
@@ -224,5 +224,6 @@ test('快捷键完整清单集中在设置页，入口不再就地展示徽标',
   // 隐藏知识 D/P 也必须在清单里能看到。
   await expect(table.getByRole('cell', { name: /循环优先级/ })).toBeVisible();
   await expect(table.getByRole('cell', { name: /展开菜单并选中改期/ })).toBeVisible();
-  await expect(table.locator('.kbd')).toHaveCount(7);
+  await expect(table.getByRole('cell', { name: /打开总结页/ })).toBeVisible();
+  await expect(table.locator('.kbd')).toHaveCount(8);
 });

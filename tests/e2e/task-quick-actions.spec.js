@@ -44,7 +44,7 @@ test('从补充详情保存任务后快速输入框不再保留草稿', async ({
   await expect(page.getByRole('button', { name: '草稿转正式任务', exact: true })).toBeVisible();
 });
 
-test('快捷安排到未来日期会计入工作记录的延期次数', async ({ extension }) => {
+test('快捷安排到未来日期会计入总结的延期次数', async ({ extension }) => {
   const page = await openDashboard(extension);
   await page.getByLabel('记录一个新事项').fill('延期统计任务');
   await page.locator('#quick-add-date').selectOption('today');
@@ -55,7 +55,7 @@ test('快捷安排到未来日期会计入工作记录的延期次数', async ({
   await row.locator('.task__quick-actions [data-action="postpone"]').click();
   await expect(page.getByText('已安排到')).toBeVisible();
 
-  await page.getByRole('button', { name: '工作记录', exact: true }).click();
-  const metric = page.locator('.report-metrics > div').filter({ hasText: '延期次数' });
+  await page.getByRole('button', { name: '总结', exact: true }).click();
+  const metric = page.locator('.review-metrics > div').filter({ hasText: '延期次数' });
   await expect(metric).toContainText('1');
 });

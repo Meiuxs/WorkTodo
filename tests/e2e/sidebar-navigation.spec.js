@@ -83,7 +83,7 @@ test('所有导航条目的图标都是装饰，不进入可访问名称', async
   }
 
   // 图标不改变按钮名称：每个条目仍能按可见文字精确命中。
-  for (const label of ['今天', '收集箱', '明天', '资料收集箱', '工作记录', '设置']) {
+  for (const label of ['今天', '收集箱', '明天', '资料收集箱', '总结', '设置']) {
     await expect(dashboard.getByRole('button', { name: label, exact: true })).toBeVisible();
   }
 });
@@ -248,7 +248,7 @@ test('390px 下导航条目全部可见且没有横向溢出', async ({ extensio
   const dashboard = await openDashboard(extension);
   await dashboard.setViewportSize({ width: 390, height: 844 });
 
-  const labels = ['今天', '明天', '本周', '月历', '收集箱', '资料收集箱', '全部任务', '已完成', '回收站', '工作记录', '设置'];
+  const labels = ['今天', '明天', '本周', '月历', '收集箱', '资料收集箱', '全部任务', '已完成', '回收站', '总结', '设置'];
   for (const label of labels) {
     await expect(dashboard.getByRole('button', { name: label, exact: true })).toBeVisible();
   }

@@ -1,18 +1,23 @@
 import { test, expect } from './fixtures.js';
 
-test('Web 导航暴露周/月/工作记录且路由可直达', async ({ page, webApp }) => {
+test('Web 导航暴露周/月/总结且路由可直达', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/week`);
   await expect(page.locator('#page-title')).toHaveText('本周');
   await page.locator('[data-route="month"]').click();
   await expect(page.locator('#page-title')).toHaveText('月历');
   await page.goto(`${webApp.url}dashboard/#/history`);
-  await expect(page.locator('#page-title')).toHaveText('工作记录');
+  await expect(page.locator('#page-title')).toHaveText('总结');
+  await expect(page.locator('.review-hero')).toBeVisible();
+  await expect(page.locator('[data-ai-card]')).toBeVisible();
+  await expect(page.locator('.review-rhythm')).toBeVisible();
 });
 
 test('Web 设置页显示外观、快捷键与数据管理', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/settings`);
   await expect(page.getByRole('heading', { name: '外观' })).toBeVisible();
   await expect(page.getByRole('heading', { name: '快捷键' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'AI 总结' })).toBeVisible();
+  await expect(page.locator('[data-ai-save]')).toBeVisible();
   await expect(page.locator('#data-management')).toBeVisible();
   await expect(page.locator('#clear-all-data')).toBeVisible();
   await expect(page.locator('a[href*="welcome"]')).toHaveCount(0);
