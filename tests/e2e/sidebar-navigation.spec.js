@@ -1,6 +1,6 @@
 import { test, expect, openDashboard } from './fixtures.js';
 
-test('设置入口位于工作台导航地标内且紧邻最后一个导航项', async ({ extension }) => {
+test('设置入口位于工作台导航地标内且吸底', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   // 窗口要够高，否则侧栏本来就要滚动，量不出“设置被推到底部”这件事。
   await dashboard.setViewportSize({ width: 1280, height: 1000 });
@@ -9,13 +9,103 @@ test('设置入口位于工作台导航地标内且紧邻最后一个导航项',
   const settings = nav.getByRole('button', { name: '设置', exact: true });
   await expect(settings).toBeVisible();
 
-  const gap = await dashboard.evaluate(() => {
+  const metrics = await dashboard.evaluate(() => {
+    const sidebar = document.querySelector('.sidebar');
+    const box = sidebar.getBoundingClientRect();
     const last = document.querySelector('[data-route="history"]').getBoundingClientRect();
     const entry = document.querySelector('[data-route="settings"]').getBoundingClientRect();
-    return entry.top - last.bottom;
+    return {
+      gapToBottom: box.bottom - entry.bottom,
+      paddingBottom: parseFloat(getComputedStyle(sidebar).paddingBottom),
+      belowHistory: entry.top - last.bottom,
+    };
   });
-  expect(gap).toBeGreaterThan(0);
-  expect(gap).toBeLessThan(80);
+  // 设置被推到侧栏内边距处，而不是紧跟在最后一条后面。
+  expect(metrics.gapToBottom).toBeGreaterThanOrEqual(0);
+  expect(metrics.gapToBottom).toBeLessThanOrEqual(metrics.paddingBottom + 8);
+  expect(metrics.belowHistory).toBeGreaterThan(0);
+});
+
+test('品牌、分组标签与条目图标落在同一条内容列，文字落在同一条文字列', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await dashboard.setViewportSize({ width: 1280, height: 1000 });
+  await expect(dashboard.locator('.app')).toBeVisible();
+
+  const lefts = await dashboard.evaluate(() => {
+    // 量文字内容而不是元素盒：span 是伸展的，盒子左缘不等于字形起点。
+    const textLeft = (element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getBoundingClientRect().left;
+    };
+    return {
+      brandMark: document.querySelector('.brand-mark').getBoundingClientRect().left,
+      brandText: textLeft(document.querySelector('.brand')),
+      label: textLeft(document.querySelector('.nav__label')),
+      icon: document.querySelector('[data-route="tomorrow"] .nav__icon').getBoundingClientRect().left,
+      text: textLeft(document.querySelector('[data-route="tomorrow"] .nav__text')),
+    };
+  });
+
+  expect(Math.abs(lefts.brandText - lefts.text)).toBeLessThanOrEqual(1);
+  expect(Math.abs(lefts.label - lefts.icon)).toBeLessThanOrEqual(1);
+  expect(Math.abs(lefts.brandMark - lefts.icon)).toBeLessThanOrEqual(1);
+  // 20px 图标 + 8px 间距。
+  expect(Math.abs((lefts.text - lefts.icon) - 28)).toBeLessThanOrEqual(1);
+});
+
+test('所有导航条目的图标都是装饰，不进入可访问名称', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await expect(dashboard.locator('.app')).toBeVisible();
+
+  const icons = await dashboard.evaluate(() => Array.from(document.querySelectorAll('[data-route]')).map((button) => {
+    const icon = button.querySelector('.nav__icon');
+    const href = icon?.querySelector('use')?.getAttribute('href');
+    return {
+      route: button.dataset.route,
+      hasIcon: Boolean(icon),
+      ariaHidden: icon?.getAttribute('aria-hidden'),
+      focusable: icon?.getAttribute('focusable'),
+      width: icon?.getBoundingClientRect().width,
+      useHref: href,
+      symbolExists: Boolean(href && document.querySelector(href)),
+    };
+  }));
+
+  expect(icons).toHaveLength(11);
+  for (const icon of icons) {
+    expect(icon.hasIcon, `${icon.route} 缺少图标`).toBe(true);
+    expect(icon.ariaHidden, `${icon.route} 图标未隐藏`).toBe('true');
+    expect(icon.focusable, `${icon.route} 图标可聚焦`).toBe('false');
+    expect(icon.width, `${icon.route} 图标宽度`).toBe(20);
+    expect(icon.useHref, `${icon.route} 图标引用`).toMatch(/^#icon-/);
+    expect(icon.symbolExists, `${icon.route} 图标 symbol 不存在`).toBe(true);
+  }
+
+  // 图标不改变按钮名称：每个条目仍能按可见文字精确命中。
+  for (const label of ['今天', '收集箱', '明天', '资料收集箱', '工作记录', '设置']) {
+    await expect(dashboard.getByRole('button', { name: label, exact: true })).toBeVisible();
+  }
+});
+
+test('主行动区收拢今天与收集箱，并用一条细线与查阅区分隔', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await expect(dashboard.locator('.app')).toBeVisible();
+
+  const primary = await dashboard.evaluate(() => {
+    const group = document.querySelector('.nav__group--primary');
+    return {
+      routes: Array.from(group.querySelectorAll('[data-route]')).map((button) => button.dataset.route),
+      borderBottomWidth: getComputedStyle(group).borderBottomWidth,
+      borderBottomStyle: getComputedStyle(group).borderBottomStyle,
+      inboxBadge: Boolean(group.querySelector('[data-nav-badge="inbox"]')),
+    };
+  });
+
+  expect(primary.routes).toEqual(['today', 'inbox']);
+  expect(primary.borderBottomWidth).toBe('1px');
+  expect(primary.borderBottomStyle).toBe('solid');
+  expect(primary.inboxBadge).toBe(true);
 });
 
 test('矮窗口下导航自身可滚动且设置入口仍能到达并可聚焦', async ({ extension }) => {
@@ -92,11 +182,14 @@ test('深色主题下侧栏分隔线仍与画布背景可区分', async ({ exten
   const style = await dashboard.evaluate(() => ({
     border: getComputedStyle(document.querySelector('.nav__footer')).borderTopColor,
     canvas: getComputedStyle(document.querySelector('.sidebar')).backgroundColor,
+    primaryIcon: getComputedStyle(document.querySelector('[data-route="today"] .nav__icon')).color,
   }));
 
   expect(style.border).toBe('rgb(49, 80, 75)');  // --line 深色 #31504b
   expect(style.canvas).toBe('rgb(16, 32, 31)');  // --canvas 深色 #10201f
   expect(style.border).not.toBe(style.canvas);
+  // 图标靠 currentColor 适配深色主题，主行动区使用深色 --teal。
+  expect(style.primaryIcon).toBe('rgb(99, 195, 183)'); // --teal 深色 #63c3b7
 });
 
 test('设置条目与普通导航项共用同一组基础样式', async ({ extension }) => {
@@ -136,7 +229,7 @@ test('390px 下侧栏排布、选中态与分隔线保持不变', async ({ exten
   });
   expect(nav.direction).toBe('row');
   expect(nav.wrap).toBe('wrap');
-  expect(nav.groupBasis).toBe('140px');
+  expect(nav.groupBasis).toBe('100%');
   expect(nav.sidebarPosition).toBe('static');
   expect(nav.labelDisplay).toBe('none');
   expect(nav.footerBorder).toBe('1px');

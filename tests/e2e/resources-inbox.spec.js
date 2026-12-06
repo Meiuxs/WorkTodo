@@ -4,7 +4,7 @@ test('资料收集箱可以创建、搜索并关联网页资料', async ({ exten
   const dashboard = await openDashboard(extension);
   await dashboard.getByRole('button', { name: '资料收集箱' }).click();
   await expect(dashboard.locator('#resources-heading')).toBeVisible();
-  await expect(dashboard.locator('#resources-heading')).toHaveText('资料收集箱');
+  await expect(dashboard.locator('#resources-heading')).toContainText('资料列表');
   await expect(dashboard.getByText('先保存上下文，再决定它属于哪个任务。')).toHaveCount(0);
   await expect(dashboard.getByLabel('搜索资料')).toHaveAttribute('title', '名称、链接、文件名或片段');
 

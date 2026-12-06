@@ -18,8 +18,8 @@ if (!/^\d+\.\d+\.\d+$/.test(manifest.version)) {
   throw new Error(`Invalid manifest version: ${manifest.version}`);
 }
 if (manifest.manifest_version !== 3) throw new Error('Manifest must use Manifest V3.');
-if (JSON.stringify(manifest.permissions ?? []) !== JSON.stringify(['storage'])) {
-  throw new Error('Manifest permissions must remain the explicit storage allowlist.');
+if (JSON.stringify(manifest.permissions ?? []) !== JSON.stringify(['storage', 'alarms', 'notifications'])) {
+  throw new Error('Manifest permissions must remain the explicit storage/alarms/notifications allowlist.');
 }
 if (manifest.host_permissions?.length) throw new Error('Manifest must not declare host permissions.');
 const csp = manifest.content_security_policy?.extension_pages ?? '';

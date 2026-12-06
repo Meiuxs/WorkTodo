@@ -25,20 +25,38 @@
   padding: var(--sp-7) var(--sp-5);
 }
 
-.brand-lockup { display: flex; flex-direction: column; gap: var(--sp-1); margin: 0 var(--sp-3); }
+/* 品牌与导航共用两列内容网格：字标落在内容列，产品名落在文字列。 */
+.brand-lockup { display: flex; align-items: center; gap: var(--sp-3); margin: 0 0 0 var(--sp-4); }
+/* 品牌标记是一枚方形字母牌，尺寸收小到与导航图标同列同高。 */
+.brand-mark {
+  display: grid;
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--teal-soft);
+  color: var(--teal);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  line-height: 1;
+}
+.brand-lockup__text { display: grid; min-width: 0; }
 .brand {
   margin: 0;
   color: var(--teal);
-  font-size: var(--fs-h2);
+  font-size: var(--fs-h3);
   font-weight: 700;
   letter-spacing: var(--tracking-brand);
   line-height: var(--lh-heading);
 }
-.brand-note { margin: 0; color: var(--muted); font-size: var(--fs-caption); }
 
-/* 导航项多、视口矮时侧边栏内部滚动，不然底部条目点不到。 */
+/* 导航项多、视口矮时侧边栏内部滚动，不然底部条目点不到。
+   .nav 吃掉品牌区之外的剩余高度，设置入口才能用 auto 外边距吸底。 */
 .nav {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: var(--sp-6);
   min-height: 0;
@@ -47,24 +65,42 @@
   scrollbar-gutter: stable;
 }
 .nav__group { display: flex; flex-direction: column; gap: var(--sp-1); }
-/* 今天是没有分组标签的主入口，与品牌区之间额外空出一档。 */
-.nav__group--primary { margin-top: var(--sp-4); }
-/* 设置入口跟随导航末尾，不吸底：它紧跟在最后一个分组之后，
-   靠 .nav__footer 的上边框与上方分隔（见「侧栏导航与设置入口」规范）。 */
-.nav__footer { margin-top: 0; }
+/* 主行动区（今天、收集箱）高频且无需分组标签，用一条细线与查阅区分开。 */
+.nav__group--primary { margin-top: 0; padding-bottom: var(--sp-4); border-bottom: 1px solid var(--line); }
 
 /* 分组标签（计划 / 任务 / 回顾）是目录级信息：
    比条目更小、更轻、更灰，只负责分隔，不与条目争视觉重量。 */
 .nav__label {
-  margin: 0 var(--sp-3) var(--sp-2);
+  margin: 0 var(--sp-4) var(--sp-2);
   color: var(--muted);
   font-size: var(--fs-nav-label);
   font-weight: 400;
   letter-spacing: var(--tracking-caps);
 }
 
+/* 侧栏图标：20px 线性图标，占内容列；描边跟随 currentColor 适配深浅主题。 */
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.nav__icon {
+  flex: 0 0 auto;
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.nav__group--primary .nav__icon { color: var(--teal); }
+.nav button:hover .nav__icon,
+.nav button[aria-current="page"] .nav__icon { color: var(--teal); }
+/* 按钮的浏览器默认 text-align 是 center；文字包进可伸展的 span 后会跟着居中，
+   必须显式回到左对齐，才能与 56px 文字列对齐。 */
+.nav__text { flex: 1 1 auto; min-width: 0; overflow: hidden; text-align: left; text-overflow: ellipsis; white-space: nowrap; }
+
 /* 未选中的条目用常规字重：侧栏十来个条目全部加粗会互相抵消，
-   700 留给"当前所在页面"，与令牌里"强调专属 700"的约定一致。 */
+   700 留给"当前所在页面"，与令牌里"强调专属 700"的约定一致。
+   左内边距 9px + 选中色条 3px = 12px，色条出现时内容不位移。 */
 .nav button {
   display: flex;
   align-items: center;
@@ -75,7 +111,7 @@
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   background: transparent;
   color: var(--ink);
-  padding: var(--sp-3) var(--sp-3);
+  padding: var(--sp-3) var(--sp-3) var(--sp-3) 9px;
   font-size: var(--fs-nav-item);
   font-weight: 400;
 }
@@ -110,16 +146,19 @@
 
 /* 设置是次级入口，层级差由分隔线与颜色承担，不由尺寸承担：
    44px 是既有触控目标，缩小字号也违反规范 §6.1。
+   margin-top: auto 把它推到导航底部；内容超过视口高度时随导航滚动。
    这组规则必须排在选中态规则之后——特异性与 .nav button[aria-current="page"]
    相同，靠顺序决定胜负，顺序写反会让选中态退回灰色。 */
 .nav__footer {
-  margin-top: 0;
+  margin-top: auto;
   padding-top: var(--sp-4);
   border-top: 1px solid var(--line);
 }
 .nav__footer button { color: var(--muted); }
 .nav__footer button:hover { color: var(--ink); }
+.nav__footer button:hover .nav__icon { color: var(--ink); }
 .nav__footer button[aria-current="page"] { color: var(--teal); }
+.nav__footer button[aria-current="page"] .nav__icon { color: var(--teal); }
 
 .content {
   flex: 1 1 auto;
@@ -144,15 +183,22 @@
 }
 
 /* ============ 页头 ============ */
-.workspace-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: var(--sp-5); }
+.workspace-header { display: flex; justify-content: space-between; align-items: center; gap: var(--sp-5); margin-bottom: var(--sp-5); }
 /* 系统日期退到页头右上角并降为弱化说明文字：
-   它回答"今天是几号"，不承担"我在哪个页面"，所以不与 h1 抢第一眼。 */
+   它回答"今天是几号"，不承担"我在哪个页面"，所以不与 h1 抢第一眼。
+   做成轻量胶囊后，页头左右两端形成一对稳定的视觉锚点。 */
 .workspace-date {
+  flex: 0 0 auto;
   margin: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--surface-raised);
   color: var(--muted);
+  padding: var(--sp-1) var(--sp-4);
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
   text-align: right;
+  white-space: nowrap;
 }
 .workspace-header h1 {
   margin: 0;
@@ -205,49 +251,42 @@
 }
 
 /* ============ 今日摘要 ============ */
-/* 今日推进区：桌面端把摘要压成一行，首屏尽快进入任务列表；窄屏仍由断点回退为纵向流。 */
+/* 今日推进区是一张独立的"晨间简报"卡片：左边回答今天完成了多少，
+   右边直接给出下一步和完成入口。卡片高度受首屏预算约束（≤124px），
+   任务列表仍要在第一屏露出。 */
 .today-focus {
   display: grid;
-  grid-template-columns: minmax(180px, .55fr) minmax(240px, .85fr) minmax(260px, 1fr);
+  grid-template-columns: minmax(0, 1.05fr) minmax(260px, .95fr);
   align-items: stretch;
-  gap: var(--sp-6);
-  /* 只保留顶线：下方区块自带边界，再画底线会与它成对出现，
-     而两条线只分隔"摘要 / 任务区块"这同一处关系。 */
-  border-top: 1px solid var(--line);
-  padding: var(--sp-4) 0;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+  padding: var(--sp-4) var(--sp-6);
 }
-.today-summary { display: contents; }
-.today-summary__metric { display: flex; grid-column: 1; flex-direction: column; gap: var(--sp-1); }
-.today-summary__metric strong { margin-top: var(--sp-1); }
-
-.today-summary strong {
-  display: block;
+.today-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-6);
+  min-width: 0;
+  padding-right: var(--sp-6);
+}
+.today-summary__metric { display: grid; flex: 0 0 auto; gap: 2px; min-width: 92px; }
+.today-summary__metric .eyebrow { color: var(--muted); }
+.today-summary__metric strong {
+  margin: 0;
   color: var(--teal);
-  font-size: var(--fs-lead);
+  font-size: var(--fs-metric);
   font-weight: 700;
-  line-height: var(--lh-display);
+  line-height: 1.15;
   letter-spacing: var(--tracking-tight);
   font-variant-numeric: tabular-nums;
 }
-.today-summary span { color: var(--muted); font-size: var(--fs-ui); }
-.today-summary__next { display: flex; grid-column: 3; flex-direction: column; justify-content: center; gap: var(--sp-1); min-width: 0; border-left: 1px solid var(--line); padding-left: var(--sp-6); }
-.today-summary__next strong { color: var(--ink); font-size: var(--fs-lead); }
-.today-summary__next > span:last-child { color: var(--muted); }
-.today-summary__next .eyebrow { color: var(--muted); font-size: var(--fs-caption); font-weight: 700; }
-.today-summary__task {
-  overflow: hidden;
-  border: 0;
-  background: transparent;
-  color: var(--ink);
-  padding: 0;
-  font-size: var(--fs-lead);
-  font-weight: 700;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.today-summary__task:hover { background: transparent; color: var(--teal); text-decoration: underline; }
-.progress-block { display: flex; grid-column: 2; flex-direction: column; justify-content: center; gap: var(--sp-2); min-width: 0; max-width: none; }
+.today-summary__metric > span:last-child { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
+
+.progress-block { display: flex; flex: 1 1 auto; flex-direction: column; justify-content: center; gap: var(--sp-2); min-width: 0; max-width: none; }
+.progress-block .eyebrow { color: var(--ink); font-size: var(--fs-caption); }
 .progress-block progress {
   display: block;
   width: 100%;
@@ -261,6 +300,56 @@
 .progress-block progress::-webkit-progress-bar { background: var(--line); }
 .progress-block progress::-webkit-progress-value { background: var(--teal); border-radius: var(--r-pill); }
 .progress-block progress::-moz-progress-bar { background: var(--teal); border-radius: var(--r-pill); }
+
+.today-summary__next {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  min-width: 0;
+  border-left: 1px solid var(--line);
+  padding-left: var(--sp-6);
+}
+.today-summary__next > .eyebrow { color: var(--muted); font-size: var(--fs-caption); }
+.today-summary__eyebrow--alert { color: var(--coral) !important; }
+.today-summary__next > strong { color: var(--ink); font-size: var(--fs-lead); line-height: var(--lh-heading); }
+.today-summary__next > span:last-child { color: var(--muted); font-size: var(--fs-caption); line-height: 1.3; }
+.today-summary__next-line { display: flex; align-items: center; gap: var(--sp-3); min-width: 0; }
+.today-summary__task {
+  /* 按钮紧跟标题：让出 flex-grow 后，长标题自己收缩并省略，
+     "完成"不会被推到卡片另一头、和它要完成的任务失去联系。 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  padding: 0;
+  font-size: var(--fs-lead);
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.today-summary__task:hover { background: transparent; color: var(--teal); text-decoration: underline; }
+/* 下一步的完成入口：只承担"推进这一件事"，不做成第二个主按钮。 */
+.today-summary__complete {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--sp-1);
+  min-height: 28px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-pill);
+  background: var(--surface);
+  color: var(--teal);
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-caption);
+  font-weight: 700;
+  line-height: 1;
+}
+.today-summary__complete:hover { border-color: var(--teal); background: var(--teal-soft); }
+.today-summary__complete span { font-size: var(--fs-ui); }
 
 /* ============ 任务列表 ============ */
 .task-list { border-top: 1px solid var(--line); background: transparent; }
@@ -288,7 +377,8 @@
   background: transparent;
   color: transparent;
   padding: 0;
-  font-size: var(--fs-caption);
+  font-size: 14px;
+  font-weight: 700;
   line-height: 1;
 }
 
@@ -297,14 +387,27 @@
   position: absolute;
   width: 26px;
   height: 26px;
-  border: 1.5px solid var(--teal);
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: transparent;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
 }
+/* 未完成时用结构色描边，完成任务才点亮实心青绿：
+   整列复选框同时发亮会让页面比任务本身更抢眼。 */
+.task__check:hover::before { border-color: var(--teal); background: var(--teal-soft); transform: scale(1.04); }
+.task__check[aria-checked="true"]::before,
+.task--completed .task__check--restore::before {
+  border-color: var(--teal);
+  background: var(--teal);
+}
+.task__check--restore::before { border-color: var(--teal); }
+.task__check[aria-checked="true"]:hover::before,
+.task--completed .task__check--restore:hover::before { border-color: var(--focus); background: var(--focus); }
 .task__check[aria-checked="true"],
 .task__check:hover { background: transparent; color: var(--surface-raised); }
-.task__check[aria-checked="true"]::before,
-.task__check:hover::before { background: var(--teal); }
 .task__check--restore {
   background: transparent;
   color: var(--teal);
@@ -438,6 +541,10 @@
 .task__priority--high { color: var(--ink); font-weight: 700; }
 .task-list__more { display: block; margin: var(--sp-4) auto; }
 .task--overdue .task__status { color: var(--coral); }
+/* 今天已过截止时间：仍留在今天列表里，只把状态和左侧状态点换成提醒色，
+   不与"逾期"混为一谈（逾期是按日期越过计划日）。 */
+.task__status--due { color: var(--coral); }
+.task--due-passed .task__meta-text { color: var(--ink); }
 .task--completed .task__title { color: var(--muted); text-decoration: line-through; }
 .task--cancelled .task__title { color: var(--muted); }
 
@@ -469,7 +576,8 @@
   background: transparent;
   color: transparent;
   padding: 0;
-  font-size: var(--fs-micro);
+  font-size: var(--fs-ui);
+  font-weight: 700;
   line-height: 1;
 }
 .task__subtask-check::before {
@@ -547,6 +655,8 @@
 /* 月份标题被上/下月按钮夹在中间：翻页控件必须紧贴翻页对象，
    否则宽屏下鼠标要在标题和远端按钮之间来回长距离移动。 */
 .month-nav { display: flex; align-items: center; gap: var(--sp-3); }
+/* 翻月控件与"回到今天"同属一组导航：窄屏换行时按钮跟着标题走，不会孤零零留在右侧。 */
+.month-controls { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-4); }
 .month-nav button {
   display: inline-grid;
   width: var(--control-h-sm);
@@ -598,9 +708,23 @@
 .month-day h3 { margin: 0; color: currentColor; font-size: var(--fs-caption); }
 .month-day__count { display: inline-grid; min-width: 20px; height: 20px; place-items: center; border-radius: var(--r-pill); background: var(--teal-soft); color: var(--teal); font-size: var(--fs-micro); font-weight: 700; font-variant-numeric: tabular-nums; }
 .month-day--planned { box-shadow: inset 0 2px 0 var(--teal-soft); }
-/* 今天：整格染色 + 内描边，30 天里一眼能找到当天。 */
-.month-day--today { background: var(--teal-soft); box-shadow: inset 0 0 0 2px var(--teal); }
+/* 今天：整格浅青底 + 1px 内描边。2px 粗框在网格里像键盘焦点环，
+   会把"今天"误读成"当前选中的格子"；轻一档的边界足够定位，也更安静。 */
+.month-day--today { background: var(--teal-soft); box-shadow: inset 0 0 0 1px var(--teal); }
 .month-day--today h3 { color: var(--teal); font-weight: 700; }
+/* 今天再加一枚小标记：只靠颜色定位时，色觉差异用户无法确认哪一格是今天。 */
+.month-day--today h3::after {
+  content: "今天";
+  margin-left: var(--sp-2);
+  border-radius: var(--r-pill);
+  background: var(--teal);
+  color: var(--surface-raised);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-micro);
+  font-weight: 700;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
 /* 整格的极浅色反馈当前操作位置；今天已有更强的青绿色语义，不覆盖它。 */
 .month-day:not(.month-day--today):focus-within { background: var(--hover-tint); }
 @media (hover: hover) and (pointer: fine) {
@@ -614,7 +738,7 @@
 .month-day .task + .task { margin-top: var(--sp-2); }
 /* 复选框视觉尺寸缩到 16px，与 12px 标题匹配；外框仍占满 40px 命中区，点击范围不变。
    对齐靠外框居中完成，::before 只表达方块本身。 */
-.month-day .task__check { width: 40px; height: 40px; font-size: var(--fs-micro); }
+.month-day .task__check { width: 40px; height: 40px; font-size: var(--fs-ui); }
 .month-day .task__check::before { width: 16px; height: 16px; border-width: 1.5px; }
 .month-day .task__body { padding: 0; min-height: 40px; display: flex; align-items: center; }
 /* 已完成的任务在日历里退居二线：整行压淡一档，标题用灰字加删除线，
@@ -775,17 +899,26 @@
   border-top: 1px solid var(--line);
 }
 .completed-fold > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 48px;
   cursor: pointer;
   color: var(--muted);
-  padding: var(--sp-4) 0;
   font-size: var(--fs-ui);
+  list-style: none;
 }
+.completed-fold > summary::-webkit-details-marker { display: none; }
+.completed-fold > summary::before { content: "▸"; color: var(--line-strong); }
+.completed-fold[open] > summary::before { content: "▾"; }
+.completed-fold > summary:hover { color: var(--ink); }
 .completed-fold[open] > summary { color: var(--ink); }
 .completed-fold .task-list { border-top: 0; }
 .completed-list--empty .empty-state { border-bottom: 0; }
 
 /* ============ 快速记录 ============ */
-/* 内联表单：标签与输入带在同一水平带内流式排列，不吸底、不浮层。 */
+/* 快速记录是一条"命令条"：整块就是一个输入面，内部控件不再各画一圈边框。
+   输入框是绝对主角，日期与补充详情退为轻量附属动作，记录仍是行尾唯一实心按钮。 */
 .quick-add {
   position: static;
   display: flex;
@@ -794,23 +927,61 @@
   gap: var(--sp-4);
   margin-top: 0;
   margin-bottom: var(--sp-7);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-md);
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
   background: var(--surface-raised);
-  box-shadow: none;
-  padding: var(--sp-4) var(--sp-5);
+  box-shadow: var(--shadow-card);
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) var(--sp-5);
+  /* 只过渡外圈光环，不过渡边框颜色：错误态必须在一次样式计算内立刻变红，
+     否则会读到青绿到珊瑚之间的中间色。 */
+  transition: box-shadow var(--dur-base) var(--ease-out);
 }
-.quick-add__lead { display: flex; flex: 0 0 auto; flex-direction: column; gap: var(--sp-1); min-width: 132px; }
-.quick-add__lead span { color: var(--muted); font-size: var(--fs-caption); }
+/* 焦点落在命令条任意控件时，整条抬起一档：用户始终知道"我正在这里记录"。 */
+.quick-add:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
+.quick-add__lead {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 124px;
+  border-right: 1px solid var(--line);
+  padding-right: var(--sp-4);
+}
+.quick-add__lead .eyebrow { color: var(--teal); }
+.quick-add__lead span { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-micro); }
 /* 操作顺序与用户心智一致：写标题 → 选计划日期 → 补充详情 → 记录（主按钮在行尾）。
    主按钮不再插在输入框与日期选择之间。 */
-.quick-add__fields { display: flex; flex: 1 1 420px; align-items: center; gap: var(--sp-3); min-width: min(100%, 280px); }
-.quick-add__fields #quick-add-title { flex: 1 1 auto; min-width: 0; background: var(--surface); }
-.quick-add__fields select { flex: 0 0 auto; width: auto; min-width: 120px; background: var(--surface); }
+.quick-add__fields { display: flex; flex: 1 1 420px; align-items: center; gap: var(--sp-2); min-width: min(100%, 280px); }
+.quick-add__fields #quick-add-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--control-h-lg);
+  border: 0;
+  background: transparent;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-lead);
+}
+.quick-add__fields #quick-add-title:focus-visible { outline: none; }
+.quick-add__fields select {
+  flex: 0 0 auto;
+  width: auto;
+  min-width: 118px;
+  height: var(--control-h-lg);
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-ui);
+}
+.quick-add__fields select:hover { background: var(--hover-tint); color: var(--ink); }
 .quick-add__fields .quick-add__custom-field { display: flex; flex: 0 1 148px; min-width: 148px; flex-direction: column; gap: var(--sp-2); }
 .quick-add__fields .quick-add__custom { width: 100%; }
-.quick-add__fields .button-primary { flex: 0 0 auto; min-width: 72px; }
-.quick-add--error { border-color: var(--coral); }
+.quick-add__fields .button-primary { flex: 0 0 auto; min-width: 76px; min-height: var(--control-h-lg); padding-inline: var(--sp-6); }
+/* 错误态必须压过 :focus-within 的青绿高亮：出错的整条命令条保持珊瑚色，
+   否则用户看到的是"正在输入"而不是"这里有错误"。 */
+.quick-add.quick-add--error { border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-soft); }
+.quick-add.quick-add--error:focus-within { border-color: var(--coral); box-shadow: 0 0 0 3px var(--coral-soft); }
 .quick-add input.quick-add__custom[aria-invalid="true"] { border-color: var(--coral); background: var(--coral-soft); }
 .quick-add input.quick-add__custom[aria-invalid="true"]:focus-visible { outline-color: var(--coral); }
 .quick-add__date-message { margin: 0; color: var(--coral); font-size: var(--fs-caption); line-height: var(--lh-caption); }
@@ -818,20 +989,20 @@
 .quick-add .quick-add__more {
   display: inline-grid;
   flex: 0 0 auto;
-  width: var(--control-h);
-  height: var(--control-h);
-  min-height: var(--control-h);
+  width: var(--control-h-lg);
+  height: var(--control-h-lg);
+  min-height: var(--control-h-lg);
   place-items: center;
-  border: 1px solid var(--line-strong);
+  border: 0;
   border-radius: var(--r-sm);
-  background: var(--surface);
-  color: var(--ink);
+  background: transparent;
+  color: var(--muted);
   padding: 0;
   font-size: var(--fs-lead);
   font-weight: 400;
   line-height: 1;
 }
-.quick-add .quick-add__more:hover { border-color: var(--teal); color: var(--teal); }
+.quick-add .quick-add__more:hover { background: var(--hover-tint); color: var(--teal); }
 
 textarea { resize: vertical; }
 input::placeholder { color: var(--muted); }
@@ -1002,6 +1173,46 @@ input::placeholder { color: var(--muted); }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.all-tasks__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+/* 批量条贴着列表顶部：选中后动作就在眼前，不需要回到页头再找一次。 */
+.bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: 0 0 var(--sp-5);
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--teal);
+  border-radius: var(--r-sm);
+  background: var(--teal-soft);
+}
+.bulk-bar__count {
+  color: var(--teal);
+  font-size: var(--fs-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.bulk-bar label {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.bulk-bar input,
+.bulk-bar select { min-height: var(--control-h-sm); }
+.bulk-bar .button-text { margin-left: auto; }
+.task__select {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--teal);
+}
+.task:has(.task__select:checked) { background: var(--teal-soft); }
 
 .segmented-control {
   display: flex;
@@ -1180,6 +1391,9 @@ input::placeholder { color: var(--muted); }
 .resource-existing-row:hover { border-color: var(--teal); background: var(--teal-soft); }
 .resource-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: var(--sp-4); margin: var(--sp-5) 0; }
 .resource-toolbar label { display: grid; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-caption); }
+/* 搜索是资料页的主要筛选入口：给足宽度，占位提示整句可见，
+   不再被输入框的默认 20 字符宽度截成半句。 */
+.resource-toolbar .filter-search { flex: 1 1 320px; max-width: 460px; }
 .resources-list { display: flex; flex-direction: column; gap: var(--sp-3); }
 .resource-card { display: flex; justify-content: space-between; gap: var(--sp-5); border-top: 1px solid var(--line); padding: var(--sp-4) 0; }
 .resource-card h3 { margin: var(--sp-1) 0; }
@@ -1255,6 +1469,7 @@ input::placeholder { color: var(--muted); }
 /* ============ 设置页 ============ */
 .settings-help { margin: var(--sp-5) 0 0; color: var(--muted); font-size: var(--fs-ui); }
 .settings-help a { margin-left: var(--sp-2); color: var(--teal); text-underline-offset: 3px; }
+.settings-help--page { margin: var(--sp-6) var(--sp-1) 0; }
 /* 外观、数据管理、列表、快捷键四类设置互不相关，各自装进一块分区面板：
    视线在区块之间移动的距离比"只有一条分隔线"的松散长列表短得多。
    面板只用 --shadow-card 这一档抬起暗示，完整投影留给抽屉、菜单和 Toast。
@@ -1272,6 +1487,13 @@ input::placeholder { color: var(--muted); }
 .view-section--panel:first-child { margin-top: 0; }
 .data-timestamp { color: var(--muted); font-size: var(--fs-caption); }
 .theme-setting { max-width: 260px; }
+/* 设置开关：标题和说明叠在复选框右侧，说明只在需要时被读到，
+   不把两个开关铺成一排大卡片。 */
+.settings-toggle { align-items: flex-start; margin-top: var(--sp-4); }
+.settings-toggle input { margin-top: 2px; }
+.settings-toggle span { display: grid; gap: 2px; }
+.settings-toggle strong { font-size: var(--fs-body); }
+.settings-toggle small { color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-caption); }
 /* 快捷键键帽：只在设置页的完整清单里出现，不在入口就地展示。 */
 .kbd {
   display: inline-grid;
@@ -1310,6 +1532,31 @@ input::placeholder { color: var(--muted); }
 .category-create { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 /* 三个安全动作紧跟在分区标题之下，标题自带的 margin-bottom 已经够了。 */
 .data-actions { margin-top: 0; }
+.snapshot-block {
+  margin-top: var(--sp-5);
+  border-top: 1px solid var(--line);
+  padding-top: var(--sp-4);
+}
+.snapshot-block__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.snapshot-block__head h3 { margin: 0; }
+.snapshot-list { display: grid; gap: var(--sp-2); margin: var(--sp-3) 0 0; padding: 0; list-style: none; }
+.snapshot-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+}
+.snapshot-row__body { display: grid; gap: 2px; min-width: 0; }
+.snapshot-row__body strong { font-size: var(--fs-ui); }
+.snapshot-row__body span { color: var(--muted); font-size: var(--fs-caption); }
 /* 危险区域：清除所有数据不可逆，单独放到页面最下方并用珊瑚色边界圈起来。
    它和数据管理区不再同屏相邻，误触路径比"一条分隔线"长得多。 */
 .view-section--danger {
@@ -1431,6 +1678,9 @@ input::placeholder { color: var(--muted); }
   padding: var(--sp-5) var(--sp-6);
 }
 .drawer-actions { border-top: 1px solid var(--line); border-bottom: 0; }
+/* 自动保存没有"保存"按钮可点，底部只有关闭会显得缺了一半。
+   左侧常驻一句说明，让"改完直接关掉"这件事看起来是有意设计而不是漏了主按钮。 */
+.drawer-actions__hint { margin: 0 auto 0 0; color: var(--muted); font-size: var(--fs-caption); }
 /* 标题最长 200 字，而头部只需回答"我在改哪条任务"：不截断时头部长到 260px 以上，
    把整列入口行挤出首屏，头部本身也成了第二遍正文（标题全文就在名称输入框里）。
    截到两行既留住可辨识的上下文，也保证长标题下首屏仍然不用滚动。 */
@@ -1471,6 +1721,7 @@ input::placeholder { color: var(--muted); }
 .drawer-body { display: block; flex: 1 1 auto; overflow: auto; overscroll-behavior: contain; padding: var(--sp-6); }
 .field { display: grid; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-caption); }
 .field-hint { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-caption); }
+.recurring-series-hint { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-caption); }
 .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); margin-top: var(--sp-5); }
 .field-grid > .field { min-width: 0; }
 .check-field { display: flex; align-items: center; gap: var(--sp-3); color: var(--ink); font-size: var(--fs-body); }
@@ -1586,6 +1837,138 @@ input::placeholder { color: var(--muted); }
 .day-dialog__list .task:last-child { border-bottom: 0; }
 .day-dialog__list .task__title { font-size: var(--fs-ui); }
 
+/* ============ 收集箱分诊 ============ */
+/* 一次只处理一条：标题是主角，动作用六个等宽按钮铺开，
+   键盘提示放在按钮内部，不额外占一行说明。 */
+.triage {
+  width: min(560px, calc(100vw - 32px));
+  padding: var(--sp-6);
+}
+.triage__top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.triage__top .eyebrow { margin: 0; }
+.day-close__top { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); }
+.day-close__top .eyebrow { margin: 0; }
+.triage__progress {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin-top: var(--sp-5);
+  color: var(--muted);
+  font-size: var(--fs-caption);
+}
+.triage__progress progress { flex: 1 1 auto; }
+.triage > h2 { margin: var(--sp-5) 0 var(--sp-2); overflow-wrap: anywhere; }
+.triage__meta { margin: 0; color: var(--muted); font-size: var(--fs-caption); }
+.triage__actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-3);
+  margin-top: var(--sp-6);
+}
+.triage__actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  min-height: 44px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: var(--fs-ui);
+  font-weight: 700;
+  cursor: pointer;
+}
+.triage__actions button:hover { border-color: var(--teal); background: var(--teal-soft); }
+.triage__actions button kbd {
+  display: inline-grid;
+  min-width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface-raised);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: var(--fs-caption);
+  font-weight: 400;
+}
+.triage__actions .button-text { border-color: transparent; background: transparent; color: var(--muted); }
+.triage__done { margin-top: var(--sp-6); color: var(--ink); font-weight: 700; }
+.triage__undo { display: flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-4); font-size: var(--fs-ui); }
+.triage__undo button {
+  border: 0;
+  background: none;
+  color: var(--teal);
+  padding: 0;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.triage .field-hint { margin-bottom: 0; }
+
+@media (max-width: 420px) {
+  .triage { padding: var(--sp-5); }
+  .triage__actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ============ 全局搜索 ============ */
+.search-dialog {
+  width: min(620px, calc(100vw - 32px));
+  padding: var(--sp-6);
+}
+.search-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-4);
+}
+.search-dialog__head h2 { margin: 0; }
+.search-dialog__field { margin-top: var(--sp-4); }
+.search-results {
+  display: grid;
+  gap: var(--sp-1);
+  max-height: min(52vh, 420px);
+  margin-top: var(--sp-3);
+  overflow-y: auto;
+}
+.search-results:empty { display: none; }
+.search-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-4);
+  width: 100%;
+  min-height: var(--control-h-sm);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  font: inherit;
+  font-size: var(--fs-ui);
+  cursor: pointer;
+}
+.search-result:hover,
+.search-result[aria-selected="true"] {
+  border-color: var(--line);
+  background: var(--teal-soft);
+}
+.search-result__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.search-result__meta {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: var(--fs-caption);
+  white-space: nowrap;
+}
+
 /* ============ 反馈条 ============ */
 /* 桌面反馈条占用页头右侧日期位，避免遮挡任务列表，也不推动当前滚动内容。 */
 .toast {
@@ -1642,12 +2025,14 @@ input::placeholder { color: var(--muted); }
     transform: translateX(-50%);
     animation-name: toast-in-centered;
   }
-  .brand { margin: 0 0 var(--sp-2); }
+  .brand { margin: 0; }
   /* 窄屏下边框选中态的唯一来源：左侧竖条在窄屏被换成下边框。 */
   .nav button[aria-current="page"] { border-bottom-color: var(--teal); }
   .workspace-header h1 { font-size: var(--fs-metric); }
   .section-heading { display: block; }
   .section-heading > :last-child:not(:first-child) { margin-top: var(--sp-3); }
+  .all-tasks__actions { flex-wrap: wrap; gap: var(--sp-2); }
+  .bulk-bar .button-text { margin-left: 0; }
   /* .today-summary/.week-grid/.filters/.quick-add 都是 flex 容器：
      窄屏排布由各自的 flex-basis 与 wrap 真实承担（见下方 680 区块），
      这里不再保留从未生效的 grid 属性残留。 */
@@ -1734,31 +2119,36 @@ input::placeholder { color: var(--muted); }
     border-bottom: 1px solid var(--line);
     padding: var(--sp-4) var(--sp-5);
   }
-  .brand-lockup { margin: 0 0 var(--sp-2); }
+  .brand-lockup { margin: 0 0 var(--sp-2) var(--sp-4); }
   /* flex-start 必需：默认伸展会把只有一条目的分组拉成和最长分组等高，
      使"今天"变成一个一百多像素高的方块。
      overflow: visible 关掉 base 的 overflow-y: auto：窄屏侧栏是 height: auto，
      导航永远不需要滚动，而 auto 配上 base 的 scrollbar-gutter: stable 会平白
      预留一条 15px 滚动条槽，把导航内容压窄。 */
-  .nav { flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-2); overflow: visible; }
-  .nav__group { flex: 1 1 140px; }
-  .nav__group--primary { margin-top: 0; }
+  /* 窄屏导航按分组整行排列，组内再分列：分组标签虽然隐藏，条目仍按"今天 /
+     计划 / 任务 / 回顾 / 设置"成块出现，不会像自由换行那样把近义条目拆散。 */
+  .nav { flex: none; flex-direction: row; flex-wrap: wrap; align-items: flex-start; gap: var(--sp-3); overflow: visible; }
+  .nav__group { display: grid; flex: 1 1 100%; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); gap: var(--sp-1); }
+  .nav__group--primary { margin-top: 0; padding-bottom: var(--sp-2); }
   .nav__label { display: none; }
   /* 条目在窄屏不自适应居中：尾部还有角标和快捷键提示，
-     居中会让每行文字起点参差；统一左对齐后整列起点一致，尾部靠右成组。 */
-  .nav button { flex: 1 1 auto; border-left: 0; border-bottom: 2px solid transparent; border-radius: var(--r-sm) var(--r-sm) 0 0; padding: var(--sp-2) var(--sp-3); }
+     居中会让每行文字起点参差；统一左对齐后整列起点一致，尾部靠右成组。
+     图标与文字间距收窄到 4px、左右内边距收窄到 6px，保证 390px 下
+     “资料收集箱”这类五字条目仍能三列排布而不被省略。 */
+  .nav button { flex: 1 1 auto; gap: var(--sp-2); border-left: 0; border-bottom: 2px solid transparent; border-radius: var(--r-sm) var(--r-sm) 0 0; padding: var(--sp-2) 6px; }
   /* 窄屏下 .nav 是横向 wrap 容器，底部区必须独占一行才不会被压成内容宽：
      否则分隔线与设置条会缩到「设置」两个字的宽度，与改动前满宽的观感不符。 */
   .nav__footer { flex: 1 1 100%; margin-top: var(--sp-2); }
   .content { padding: var(--sp-7) var(--sp-5) var(--sp-7); }
-  .quick-add { align-items: stretch; padding: var(--sp-4); }
+  .quick-add { align-items: stretch; border-radius: var(--r-md); padding: var(--sp-3); }
   .quick-add__lead, .quick-add__fields { flex-basis: 100%; }
+  .quick-add__lead { border-right: 0; padding-right: 0; }
   /* 窄屏：输入框独占一行，日期、补充详情与记录排到下一行，主按钮仍在行尾。 */
   .quick-add__fields { flex-wrap: wrap; }
   .quick-add__fields #quick-add-title { flex: 1 1 100%; }
   .quick-add__fields select, .quick-add__fields .quick-add__custom-field { flex: 1 1 140px; width: auto; }
   .quick-add__fields .button-primary { flex: 1 1 auto; }
-  .today-focus { display: flex; gap: var(--sp-5); }
+  .today-focus { display: flex; flex-wrap: wrap; gap: var(--sp-5); }
   .today-summary { display: flex; flex-basis: 100%; gap: var(--sp-6); }
   .today-summary__next { flex-basis: 100%; min-width: 0; border-top: 1px solid var(--line); border-left: 0; padding-top: var(--sp-5); padding-left: 0; }
   .history-insight, .history-rate { flex-basis: 100%; }

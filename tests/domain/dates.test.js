@@ -9,6 +9,7 @@ import {
   eachLocalDate,
   endOfMonth,
   endOfWeek,
+  isDueTimePassed,
   isOverdueTask,
   startOfMonth,
   startOfWeek,
@@ -35,6 +36,17 @@ test('逾期任务排除已完成、已取消、已删除和收集箱任务', ()
   assert.equal(isOverdueTask({ ...due, lifecycle: 'cancelled' }, '2026-09-17'), false);
   assert.equal(isOverdueTask({ ...due, trashedAt: '2026-09-17T00:00:00.000Z' }, '2026-09-17'), false);
   assert.equal(isOverdueTask({ ...due, scheduledDate: null }, '2026-09-17'), false);
+});
+
+test('今天过了截止时间才算超时，且不覆盖已完成、已删除和无截止时间的任务', () => {
+  const task = { lifecycle: 'todo', scheduledDate: '2026-09-17', dueTime: '18:00', trashedAt: null };
+  assert.equal(isDueTimePassed(task, '2026-09-17', new Date(2026, 8, 17, 17, 59)), false);
+  assert.equal(isDueTimePassed(task, '2026-09-17', new Date(2026, 8, 17, 18, 0)), true);
+  assert.equal(isDueTimePassed(task, '2026-09-17', new Date(2026, 8, 18, 9, 0)), false);
+  assert.equal(isDueTimePassed({ ...task, scheduledDate: '2026-09-16' }, '2026-09-17', new Date(2026, 8, 17, 18, 1)), false);
+  assert.equal(isDueTimePassed({ ...task, lifecycle: 'completed' }, '2026-09-17', new Date(2026, 8, 17, 18, 1)), false);
+  assert.equal(isDueTimePassed({ ...task, trashedAt: '2026-09-17T00:00:00.000Z' }, '2026-09-17', new Date(2026, 8, 17, 18, 1)), false);
+  assert.equal(isDueTimePassed({ ...task, dueTime: null }, '2026-09-17', new Date(2026, 8, 17, 18, 1)), false);
 });
 
 test('本地日期范围工具跨月跨年且周一作为默认周起点', () => {

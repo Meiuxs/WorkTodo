@@ -1,7 +1,7 @@
 import { renderTaskList, renderTaskRow, arrangeSubtasks, emptyStateMarkup } from '../task-list.js';
 import { patchTaskContainers } from '../list-patch.js';
 
-export function createInboxView({ root, query, tagService, today, onAction, onEdit, onError, getResourceCounts }) {
+export function createInboxView({ root, query, tagService, today, onAction, onEdit, onError, getResourceCounts, onTriage = null }) {
   function inboxEmpty() {
     return emptyStateMarkup({
       title: '收集箱是空的',
@@ -31,7 +31,8 @@ export function createInboxView({ root, query, tagService, today, onAction, onEd
       const resourceCounts = await getResourceCounts?.(topLevel) ?? new Map();
       root.innerHTML = `<section class="view-section" aria-labelledby="inbox-heading">
         <div class="section-heading">
-          <div><h2 id="inbox-heading">收集箱 · <span id="inbox-count" data-view-count="inbox">${topLevel.length}</span></h2>${topLevel.length === 0 ? '' : '<p>先记录，再决定日期、优先级和分类。</p>'}</div>
+          <div><h2 id="inbox-heading">待整理 · <span id="inbox-count" data-view-count="inbox">${topLevel.length}</span></h2>${topLevel.length === 0 ? '' : '<p>先记录，再决定日期、优先级和分类。</p>'}</div>
+          ${topLevel.length === 0 || onTriage === null ? '' : '<button type="button" class="button-secondary" data-triage-start>开始整理</button>'}
         </div>
         <div id="inbox-list"></div>
       </section>`;
@@ -50,6 +51,9 @@ export function createInboxView({ root, query, tagService, today, onAction, onEd
         });
       }
       bindEmptyStateActions();
+      root.querySelector('[data-triage-start]')?.addEventListener('click', () => {
+        void Promise.resolve(onTriage?.()).catch(onError);
+      });
     },
 
     async patch(signal) {

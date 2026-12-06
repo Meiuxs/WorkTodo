@@ -8,7 +8,7 @@ export function createTrashView({ root, query, tagService, today, onAction, onEd
       const resourceCounts = await getResourceCounts?.(tasks) ?? new Map();
 
       root.innerHTML = `<section class="view-section" aria-labelledby="trash-heading">
-        <div class="section-heading"><div><h2 id="trash-heading">回收站 · ${tasks.length}</h2></div></div>
+        <div class="section-heading"><div><h2 id="trash-heading">已删除 · ${tasks.length}</h2></div></div>
         <div id="trash-list"></div>
       </section>`;
       const list = root.querySelector('#trash-list');

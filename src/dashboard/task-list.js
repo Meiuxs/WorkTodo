@@ -1,4 +1,4 @@
-import { formatLocalDay, toLocalDate } from '../domain/dates.js';
+import { formatLocalDay, isDueTimePassed, toLocalDate } from '../domain/dates.js';
 import { isSubtask } from '../domain/task.js';
 import { escapeHtml } from '../shared/ui.js';
 import { emptyStateArt } from './empty-state-art.js';
@@ -75,11 +75,12 @@ export function taskMeta(task, today) {
   return task.scheduledDate === null ? '收集箱' : `${formatLocalDay(task.scheduledDate)} · 无时间`;
 }
 
-function taskStatus(task, today) {
+function taskStatus(task, today, now = null) {
   if (task.trashedAt !== null) return '已删除';
   if (task.lifecycle === 'completed') return '已完成';
   if (task.lifecycle === 'cancelled') return '已取消';
   if (task.scheduledDate !== null && task.scheduledDate < today) return '逾期';
+  if (now !== null && isDueTimePassed(task, today, now)) return '已过截止';
   if (task.lifecycle === 'in_progress') return '进行中';
   return '待办';
 }
@@ -184,12 +185,13 @@ function subtaskMarkup(child, today) {
   </li>`;
 }
 
-function taskMarkup(task, today, tags, resourceCounts, children = []) {
+function taskMarkup(task, today, tags, resourceCounts, children = [], now = null, selectable = false, selectedIds = null) {
   const trashed = task.trashedAt !== null;
   const canRestore = trashed || task.lifecycle === 'completed' || task.lifecycle === 'cancelled';
   const checkboxAction = trashed ? 'untrash' : canRestore ? 'restore' : 'complete';
   const checked = !trashed && task.lifecycle === 'completed';
-  const status = taskStatus(task, today);
+  const duePassed = now !== null && isDueTimePassed(task, today, now);
+  const status = taskStatus(task, today, now);
   const tagSummary = taskTagSummary(task, tags);
   // 标签是元信息里唯一的归属线索，渲染成独立块（分隔符由 CSS 提供），
   // 免得它排在日期、优先级后面时先被整行的省略号吃掉。
@@ -229,16 +231,21 @@ function taskMarkup(task, today, tags, resourceCounts, children = []) {
     </details>`;
   const titleId = `task-title-${escapeHtml(task.id)}`;
   const quickMarkup = taskQuickActions(task, today, titleId);
-  return `<article class="task task--${escapeHtml(task.lifecycle)}${overdue ? ' task--overdue' : ''}" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}" role="listitem" aria-keyshortcuts="d p">
+  // 批量管理时复选框放在行尾动作区，不替换完成圆环：
+  // 用户仍能单独完成一条，也不会因为网格列变化导致标题横向跳动。
+  const selectMarkup = selectable
+    ? `<input type="checkbox" class="task__select" data-select-task="${escapeHtml(task.id)}" aria-label="选择任务：${escapeHtml(task.title)}"${selectedIds?.has(task.id) ? ' checked' : ''}>`
+    : '';
+  return `<article class="task task--${escapeHtml(task.lifecycle)}${overdue ? ' task--overdue' : ''}${duePassed ? ' task--due-passed' : ''}" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}" role="listitem" aria-keyshortcuts="d p">
     <button class="${checkClass}" type="button" ${checkAttributes} data-action="${checkboxAction}">${checked ? '✓' : ''}</button>
     <div class="task__body">
       <div class="task__title-line">
         ${starMarkup}
         <button id="${titleId}" class="task__title" type="button" data-action="edit" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</button>
       </div>
-      <span class="task__meta"><span class="task__meta-text"><span class="task__status">${status}</span> · ${escapeHtml(taskMeta(task, today))}${priorityMarkup}${subtaskLabel}${resourceLabel}</span>${tagMarkup}</span>
+      <span class="task__meta"><span class="task__meta-text"><span class="task__status${duePassed ? ' task__status--due' : ''}">${status}</span> · ${escapeHtml(taskMeta(task, today))}${priorityMarkup}${subtaskLabel}${resourceLabel}</span>${tagMarkup}</span>
     </div>
-    <div class="task__actions">${quickMarkup}${moreMarkup}</div>
+    <div class="task__actions">${selectMarkup}${quickMarkup}${moreMarkup}</div>
     ${children.length === 0 ? '' : `<ul class="task__subtasks" role="group" aria-label="子任务">${children.map((child) => subtaskMarkup(child, today)).join('')}</ul>`}
   </article>`;
 }
@@ -257,8 +264,8 @@ export function emptyStateMarkup({ title, text, action, art, variant }) {
   </div>`;
 }
 
-export function renderTaskRow(task, { today, tags = [], resourceCounts = new Map(), childrenByParent = new Map() } = {}) {
-  return taskMarkup(task, today, tags, resourceCounts, childrenByParent.get(task.id) ?? []);
+export function renderTaskRow(task, { today, tags = [], resourceCounts = new Map(), childrenByParent = new Map(), now = null, selectable = false, selectedIds = null } = {}) {
+  return taskMarkup(task, today, tags, resourceCounts, childrenByParent.get(task.id) ?? [], now, selectable, selectedIds);
 }
 
 /* 事件委托必须在列表为空时也绑定：动作后 list-patch 可能把第一行直接插入
@@ -379,6 +386,9 @@ export function renderTaskList(container, tasks, {
   tags = [],
   resourceCounts = new Map(),
   childrenByParent = new Map(),
+  now = null,
+  selectable = false,
+  selectedIds = null,
 } = {}) {
   if (!Array.isArray(tasks) || tasks.length === 0) {
     // 月历格传空字符串表示"这一格不需要占位文案"。此时必须什么都不渲染，
@@ -394,7 +404,7 @@ export function renderTaskList(container, tasks, {
     const more = visibleCount < tasks.length
       ? `<button type="button" class="button-secondary task-list__more" data-load-more>加载更多（还有 ${tasks.length - visibleCount} 项）</button>`
       : '';
-    container.innerHTML = `<div class="task-list" role="list">${visibleTasks.map((task) => taskMarkup(task, today, tags, resourceCounts, childrenByParent.get(task.id) ?? [])).join('')}</div>${more}`;
+    container.innerHTML = `<div class="task-list" role="list">${visibleTasks.map((task) => taskMarkup(task, today, tags, resourceCounts, childrenByParent.get(task.id) ?? [], now, selectable, selectedIds)).join('')}</div>${more}`;
   };
   renderVisible();
   bindTaskListInteractions(container, {

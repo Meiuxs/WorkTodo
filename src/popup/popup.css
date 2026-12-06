@@ -82,7 +82,8 @@ h1 {
   background: transparent;
   color: var(--teal);
   padding: 0;
-  font-size: var(--fs-caption);
+  font-size: var(--fs-ui);
+  font-weight: 700;
   line-height: 1;
 }
 .task-row__check::before {
@@ -90,33 +91,45 @@ h1 {
   position: absolute;
   width: 24px;
   height: 24px;
-  border: 1.5px solid var(--teal);
+  border: 1.5px solid var(--line-strong);
   border-radius: var(--r-sm);
   background: transparent;
 }
-.task-row__check:hover::before { background: var(--teal-soft); }
+.task-row__check:hover::before { border-color: var(--teal); background: var(--teal-soft); }
 .task-row__check[aria-checked="true"] { color: var(--surface-raised); }
-.task-row__check[aria-checked="true"]::before { background: var(--teal); }
+.task-row__check[aria-checked="true"]::before { border-color: var(--teal); background: var(--teal); }
 .task-row__title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-row__detail { color: var(--muted); font-size: var(--fs-caption); font-variant-numeric: tabular-nums; }
 .task-row__detail--overdue { color: var(--coral); font-weight: 700; }
 
-/* 记录输入紧跟主标题，减少从打开弹窗到开始输入的视觉距离。 */
+/* 记录输入紧跟主标题，减少从打开弹窗到开始输入的视觉距离。
+   整行是一条命令条：输入框不单独画边框，焦点落在整条上。 */
 .popup__form { margin-top: var(--sp-4); }
-.popup__input-row { gap: var(--sp-3); align-items: stretch; }
+.popup__input-row {
+  gap: var(--sp-2);
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface-raised);
+  padding: var(--sp-1);
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out);
+}
+.popup__input-row:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px var(--teal-soft); }
 /* 高度和字号都写死：表单控件默认继承浏览器默认字号，用户把默认字号调小就会比按钮矮一截。 */
 .popup__input-row input {
   flex: 1;
+  min-width: 0;
   height: var(--control-h-lg);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
-  background: var(--surface-raised);
+  border: 0;
+  background: transparent;
   color: var(--ink);
-  padding: 0 var(--sp-4);
+  padding: 0 var(--sp-3);
   font-size: var(--fs-body);
 }
 /* 打开弹窗即自动聚焦，把聚焦环压回边框上，避免出现里外两层框。 */
-.popup__input-row input:focus-visible { outline-offset: -2px; }
+.popup__input-row input:focus-visible { outline: none; }
 .popup__submit {
   min-width: var(--control-h-lg);
   min-height: var(--control-h-lg);
@@ -133,15 +146,16 @@ h1 {
 .popup__date-options { flex-wrap: wrap; gap: var(--sp-2); margin-top: var(--sp-3); }
 .date-option {
   min-height: var(--control-h-sm);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
   background: var(--surface);
-  color: var(--ink);
+  color: var(--muted);
   padding: var(--sp-1) var(--sp-4);
   font-size: var(--fs-caption);
 }
 .date-option:hover { border-color: var(--teal); color: var(--teal); }
-.date-option[aria-pressed="true"] { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); font-weight: 700; }
+/* 选中的日期用实心青绿：三个胶囊里一眼看出这次会记到哪里。 */
+.date-option[aria-pressed="true"] { border-color: var(--teal); background: var(--teal); color: var(--surface-raised); font-weight: 700; }
 
 /* 没有提示文字时不占位，弹窗底部不再留一条空带；出错时内容变高，浏览器会自动放大弹窗。 */
 .form-message { min-height: 20px; margin: var(--sp-2) 0 0; color: var(--coral); font-size: var(--fs-ui); }

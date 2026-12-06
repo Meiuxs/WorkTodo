@@ -2,7 +2,7 @@ import { test, expect } from './fixtures.js';
 
 test('Web 资料视图可创建 URL 资料', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/resources`);
-  await expect(page.getByRole('heading', { name: '资料收集箱', level: 2 })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /资料列表/, level: 2 })).toBeVisible();
   const dialog = page.locator('[data-resource-create-dialog]');
   await page.getByRole('button', { name: '立即添加第一份资料' }).click();
   await dialog.getByLabel('资料名称').fill('需求链接');

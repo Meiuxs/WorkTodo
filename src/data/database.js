@@ -1,7 +1,7 @@
 import { createSearchIndexRecord } from './search-index.js';
 
 export const DATABASE_NAME = 'worktodo';
-export const DATABASE_VERSION = 4;
+export const DATABASE_VERSION = 5;
 const TASK_RELATIONSHIP_FIELDS = ['parentId', 'tagIds', 'seriesId', 'occurrenceKey'];
 
 const TASK_INDEXES = [
@@ -109,6 +109,13 @@ export function upgradeDatabase(database, transaction = database.transaction) {
     ? transaction.objectStore('recurringTemplates')
     : database.createObjectStore('recurringTemplates', { keyPath: 'id' });
   ensureIndexes(templates, TEMPLATE_INDEXES);
+
+  // 本地快照与业务数据分开存放：恢复快照会整库替换任务/资料，
+  // 快照本身必须留在原地，否则恢复过程中会把自己的恢复点删掉。
+  const snapshots = database.objectStoreNames.contains('snapshots')
+    ? transaction.objectStore('snapshots')
+    : database.createObjectStore('snapshots', { keyPath: 'id' });
+  ensureIndexes(snapshots, [['createdAt', 'createdAt']]);
 }
 
 export function openWorkTodoDatabase() {

@@ -168,3 +168,50 @@ test('生成的下一实例可通过任务搜索找到', async () => {
     ['2026-09-17', '2026-09-18'],
   );
 });
+
+test('修改重复规则会立刻作用于后续实例，并保持当前实例不变', async () => {
+  const { service, templateRepository } = makeRecurringFixture();
+  const created = await service.createTemplate({
+    title: '每两周同步',
+    scheduledDate: '2026-09-17',
+    recurrence: { frequency: 'weekly', interval: 1 },
+  });
+
+  const updated = await service.updateTemplate(created.template.id, { frequency: 'weekly', interval: 2 });
+  assert.equal(updated.active, true);
+  assert.equal(updated.recurrence.interval, 2);
+  assert.equal((await templateRepository.get(created.template.id)).recurrence.interval, 2);
+
+  const next = await service.generateNext(created.template.id, created.task.scheduledDate);
+  assert.equal(next.scheduledDate, '2026-10-01');
+});
+
+test('停止重复只停用模板，不删除已完成或待办的实例，重新修改规则可恢复', async () => {
+  const { service, templateRepository } = makeRecurringFixture();
+  const created = await service.createTemplate({
+    title: '每日站会',
+    scheduledDate: '2026-09-17',
+    recurrence: { frequency: 'daily', interval: 1 },
+  });
+
+  const stopped = await service.stopTemplate(created.template.id);
+  assert.equal(stopped.active, false);
+  assert.equal(await service.generateNext(created.template.id, created.task.scheduledDate), null);
+  assert.equal((await templateRepository.list()).length, 1);
+
+  const resumed = await service.updateTemplate(created.template.id, { frequency: 'weekdays', interval: 1 });
+  assert.equal(resumed.active, true);
+  assert.equal((await service.generateNext(created.template.id, created.task.scheduledDate)).scheduledDate, '2026-09-18');
+});
+
+test('修改或停止不存在的重复规则会报校验错误', async () => {
+  const { service } = makeRecurringFixture();
+  await assert.rejects(
+    service.updateTemplate('missing', { frequency: 'daily', interval: 1 }),
+    (error) => error instanceof ValidationError && error.message === '重复规则 missing 不存在',
+  );
+  await assert.rejects(
+    service.stopTemplate('missing'),
+    (error) => error instanceof ValidationError && error.message === '重复规则 missing 不存在',
+  );
+});

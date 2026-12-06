@@ -9,39 +9,57 @@
     <link rel="stylesheet" href="./index.css">
   </head>
   <body>
+    <!-- 导航图标是同文档内联 sprite：不产生额外请求，颜色随 currentColor 适配深浅主题。 -->
+    <svg class="icon-sprite" aria-hidden="true" focusable="false" width="0" height="0">
+      <defs>
+        <symbol id="icon-today" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.25"/><path d="M10 2.5v1.7M10 15.8v1.7M2.5 10h1.7M15.8 10h1.7M4.7 4.7l1.2 1.2M14.1 14.1l1.2 1.2M15.3 4.7l-1.2 1.2M5.9 14.1l-1.2 1.2"/></symbol>
+        <symbol id="icon-inbox" viewBox="0 0 20 20"><path d="M5.3 4.8 3.5 11.5v3.1a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-3.1l-1.8-6.7a1 1 0 0 0-1-.7H6.3a1 1 0 0 0-1 .7z"/><path d="M3.5 11.5h3.2l1.1 1.7h4.4l1.1-1.7h3.2"/></symbol>
+        <symbol id="icon-tomorrow" viewBox="0 0 20 20"><path d="M3.5 10h13M11.5 5l5 5-5 5"/></symbol>
+        <symbol id="icon-week" viewBox="0 0 20 20"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M6.5 2.5v4M13.5 2.5v4"/><rect x="5.5" y="10.5" width="9" height="3" rx="1"/></symbol>
+        <symbol id="icon-month" viewBox="0 0 20 20"><rect x="3" y="4.5" width="14" height="12" rx="1.5"/><path d="M3 8h14M6.5 2.5v4M13.5 2.5v4"/><path d="M6.5 11h.01M10 11h.01M13.5 11h.01M6.5 14h.01M10 14h.01M13.5 14h.01"/></symbol>
+        <symbol id="icon-all" viewBox="0 0 20 20"><path d="M7.5 5h9M7.5 10h9M7.5 15h9"/><circle cx="4" cy="5" r=".9" fill="currentColor" stroke="none"/><circle cx="4" cy="10" r=".9" fill="currentColor" stroke="none"/><circle cx="4" cy="15" r=".9" fill="currentColor" stroke="none"/></symbol>
+        <symbol id="icon-resources" viewBox="0 0 20 20"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5h3.2l1.4 1.8h6.4A1.5 1.5 0 0 1 17 8.3v6.2A1.5 1.5 0 0 1 15.5 16h-11A1.5 1.5 0 0 1 3 14.5z"/></symbol>
+        <symbol id="icon-completed" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M6.5 10.2l2.3 2.3 4.7-5"/></symbol>
+        <symbol id="icon-trash" viewBox="0 0 20 20"><path d="M3.5 6h13M8 3.5h4"/><path d="M5.5 6l.7 9.6a1 1 0 0 0 1 .9h5.6a1 1 0 0 0 1-.9L14.5 6"/><path d="M8.5 9v4.5M11.5 9v4.5"/></symbol>
+        <symbol id="icon-history" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7"/><path d="M10 6v4.2l2.8 1.8"/></symbol>
+        <symbol id="icon-settings" viewBox="0 0 20 20"><path d="M3 6h5.2M12 6h5M3 10h2.2M8.8 10h8.2M3 14h8.2M14.8 14h2.2"/><circle cx="10" cy="6" r="1.75"/><circle cx="7" cy="10" r="1.75"/><circle cx="13" cy="14" r="1.75"/></symbol>
+      </defs>
+    </svg>
     <a class="skip-link" href="#view-root">跳到主要内容</a>
     <div class="app" hidden>
       <aside class="sidebar">
         <div class="brand-lockup">
-          <p class="brand">WORKTODO</p>
-          <p class="brand-note">记录 · 推进 · 回看</p>
+          <span class="brand-mark" aria-hidden="true">W</span>
+          <div class="brand-lockup__text">
+            <p class="brand">WORKTODO</p>
+          </div>
         </div>
         <nav class="nav" aria-label="工作台导航">
           <div class="nav__group nav__group--primary">
-            <button type="button" data-route="today" aria-current="page" aria-keyshortcuts="t" aria-describedby="nav-badge-today-desc">今天<span class="nav__aside"><span class="nav__badge" data-nav-badge="today" data-tone="alert" hidden aria-hidden="true"></span></span></button>
+            <button type="button" data-route="today" aria-current="page" aria-keyshortcuts="t" aria-describedby="nav-badge-today-desc"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-today"></use></svg><span class="nav__text">今天</span><span class="nav__aside"><span class="nav__badge" data-nav-badge="today" data-tone="alert" hidden aria-hidden="true"></span></span></button>
             <span class="sr-only" id="nav-badge-today-desc" data-nav-badge-desc="today"></span>
+            <button type="button" data-route="inbox" aria-describedby="nav-badge-inbox-desc"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-inbox"></use></svg><span class="nav__text">收集箱</span><span class="nav__aside"><span class="nav__badge" data-nav-badge="inbox" hidden aria-hidden="true"></span></span></button>
+            <span class="sr-only" id="nav-badge-inbox-desc" data-nav-badge-desc="inbox"></span>
           </div>
           <div class="nav__group">
             <p class="nav__label">计划</p>
-            <button type="button" data-route="tomorrow">明天</button>
-            <button type="button" data-route="week" aria-keyshortcuts="w">本周</button>
-            <button type="button" data-route="month" aria-keyshortcuts="m">月历</button>
+            <button type="button" data-route="tomorrow"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-tomorrow"></use></svg><span class="nav__text">明天</span></button>
+            <button type="button" data-route="week" aria-keyshortcuts="w"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-week"></use></svg><span class="nav__text">本周</span></button>
+            <button type="button" data-route="month" aria-keyshortcuts="m"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-month"></use></svg><span class="nav__text">月历</span></button>
           </div>
           <div class="nav__group">
             <p class="nav__label">任务</p>
-            <button type="button" data-route="inbox" aria-describedby="nav-badge-inbox-desc">收集箱<span class="nav__aside"><span class="nav__badge" data-nav-badge="inbox" hidden aria-hidden="true"></span></span></button>
-            <span class="sr-only" id="nav-badge-inbox-desc" data-nav-badge-desc="inbox"></span>
-            <button type="button" data-route="resources">资料收集箱</button>
-            <button type="button" data-route="all">全部任务</button>
-            <button type="button" data-route="completed">已完成</button>
-            <button type="button" data-route="trash">回收站</button>
+            <button type="button" data-route="resources"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-resources"></use></svg><span class="nav__text">资料收集箱</span></button>
+            <button type="button" data-route="all"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-all"></use></svg><span class="nav__text">全部任务</span></button>
+            <button type="button" data-route="completed"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-completed"></use></svg><span class="nav__text">已完成</span></button>
+            <button type="button" data-route="trash"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-trash"></use></svg><span class="nav__text">回收站</span></button>
           </div>
           <div class="nav__group">
             <p class="nav__label">回顾</p>
-            <button type="button" data-route="history">工作记录</button>
+            <button type="button" data-route="history"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-history"></use></svg><span class="nav__text">工作记录</span></button>
           </div>
           <div class="nav__footer">
-            <button type="button" data-route="settings">设置</button>
+            <button type="button" data-route="settings"><svg class="nav__icon" aria-hidden="true" focusable="false"><use href="#icon-settings"></use></svg><span class="nav__text">设置</span></button>
           </div>
         </nav>
       </aside>
@@ -166,6 +184,7 @@
                     <label class="field">间隔<input name="recurrenceInterval" type="number" min="1" max="90" value="1"></label>
                     <label class="field" data-recurrence-unit>自定义单位<select name="recurrenceUnit"><option value="day">天</option><option value="week">周</option><option value="month">月</option></select></label>
                   </div>
+                  <p class="recurring-series-hint" data-recurring-series-hint hidden>修改规则只影响之后生成的实例；取消勾选会停止后续实例，当前任务保留。</p>
                 </fieldset>
               </details>
               <details class="editor-group" data-editor-group="resources" hidden>
@@ -197,9 +216,65 @@
           </div>
         </div>
         <footer class="drawer-actions">
+          <p class="drawer-actions__hint" data-editor-autosave-hint hidden>修改会自动保存</p>
           <button type="button" data-editor-close><span data-editor-close-label>取消</span></button>
           <button type="submit" class="button-primary" data-editor-submit>保存任务</button>
         </footer>
+      </form>
+    </dialog>
+
+    <dialog class="modal triage" id="triage-dialog" aria-labelledby="triage-title">
+      <div class="triage__top">
+        <p class="eyebrow">整理收集箱</p>
+        <button type="button" class="icon-button" data-triage-close aria-label="退出整理">×</button>
+      </div>
+      <div class="triage__progress">
+        <span data-triage-position aria-live="polite">0 / 0</span>
+        <progress data-triage-progress max="100" value="0">0 / 0</progress>
+      </div>
+      <h2 id="triage-title" data-triage-title>收集箱</h2>
+      <p class="triage__meta" data-triage-meta></p>
+      <div class="triage__actions" data-triage-actions role="group" aria-label="安排这项任务">
+        <button type="button" data-triage-action="today"><kbd>1</kbd>今天</button>
+        <button type="button" data-triage-action="tomorrow"><kbd>2</kbd>明天</button>
+        <button type="button" data-triage-action="next-week"><kbd>3</kbd>下周</button>
+        <button type="button" data-triage-action="complete"><kbd>C</kbd>完成</button>
+        <button type="button" data-triage-action="trash"><kbd>Del</kbd>删除</button>
+        <button type="button" class="button-text" data-triage-action="skip"><kbd>S</kbd>跳过</button>
+      </div>
+      <p class="triage__done" data-triage-done hidden>收集箱已整理完。</p>
+      <p class="triage__undo" data-triage-undo hidden><span data-triage-undo-text></span> <button type="button" data-triage-undo-action>撤销</button></p>
+      <p class="form-message" data-triage-message role="alert"></p>
+      <p class="field-hint">按数字或字母快速处理，U 撤销上一项，Esc 退出；未处理的任务仍留在收集箱。</p>
+    </dialog>
+
+    <dialog class="modal search-dialog" id="search-dialog" aria-labelledby="search-title">
+      <div class="search-dialog__head">
+        <h2 id="search-title">查找任务</h2>
+        <button type="button" class="icon-button" data-search-close aria-label="关闭查找">×</button>
+      </div>
+      <label class="field search-dialog__field">查找<input type="search" data-search-input placeholder="输入标题或描述" aria-label="查找" autocomplete="off" role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list"></label>
+      <p class="field-hint">Ctrl/⌘ + K 随时打开；↑ ↓ 选择，Enter 打开任务，Esc 关闭。</p>
+      <div class="search-results" id="search-results" data-search-results role="listbox" aria-label="匹配结果"></div>
+      <p class="form-message" data-search-message role="status"></p>
+    </dialog>
+
+    <dialog class="modal day-close" id="day-close-dialog" aria-labelledby="day-close-title">
+      <form data-day-close-form>
+        <div class="day-close__top">
+          <p class="eyebrow">收尾</p>
+          <button type="button" class="icon-button" data-day-close-close aria-label="关闭">×</button>
+        </div>
+        <h2 id="day-close-title">结束今天</h2>
+        <p data-day-close-summary></p>
+        <p class="field-hint" data-day-close-overdue hidden></p>
+        <label class="check-field"><input type="checkbox" data-day-close-postpone checked> 把今天未完成的任务顺延到明天</label>
+        <label class="field">明天第一件事（可选）<input type="text" data-day-close-first maxlength="200" placeholder="例如：确认报价单"></label>
+        <p class="field-hint">顺延和新建都可以在提示条上撤销；逾期任务不会被顺延。</p>
+        <div class="dialog-actions">
+          <button type="button" data-day-close-cancel>再想想</button>
+          <button type="submit" class="button-primary" data-day-close-submit>结束今天</button>
+        </div>
       </form>
     </dialog>
 

@@ -13,6 +13,9 @@ import { createTrashView } from './views/trash-view.js';
 import { createHistoryView } from './views/history-view.js';
 import { createSettingsView } from './views/settings-view.js';
 import { createShortcutHandler } from './shortcuts.js';
+import { createTriage } from './triage.js';
+import { createDayClose } from './day-close.js';
+import { createSearch } from './search.js';
 import { createNavBadges } from './nav-badges.js';
 import { readRoute, readViewSection, writeRoute, DEFAULT_ROUTE } from './hash.js';
 import { createResourcePicker } from './resource-picker.js';
@@ -39,6 +42,7 @@ export function mountDashboard({ services, runtime }) {
   const {
     taskService, subtaskService, recurringService, query, statistics, summaryService,
     resourceService, settingsRepository, backupService, csvService, tagService,
+    snapshotService = null,
   } = services;
   const capabilities = runtime.capabilities;
   const root = document.querySelector('#view-root');
@@ -48,6 +52,7 @@ export function mountDashboard({ services, runtime }) {
   // 月历“+N 更多”的当日任务弹窗：放在视图之外，月份切换或列表重渲染都不会丢掉它。
   const dayDialog = document.querySelector('#month-day-dialog');
   let controller;
+  let triage = null;
   let toastTimer;
   let toastExitTimer;
   // “补充详情”把快速输入框的标题带进编辑器：取消时要保留草稿，保存成功后才清除。
@@ -74,9 +79,13 @@ export function mountDashboard({ services, runtime }) {
   function formatWorkspaceDate(date) {
     // 头部日期只表达“今天是哪天”，与视图内表达“当前查看月份/周”的标题区分开，
     // 避免同屏出现两个都像“当前时间”的日期而互相打架。
-    const formatted = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric', weekday: 'long' })
+    /* 分两段格式化再加空格：zh-CN 把“12月5日”和“星期六”直接连写，
+       一长串数字加星期在页头很难一眼切开。 */
+    const day = new Intl.DateTimeFormat('zh-CN', { month: 'long', day: 'numeric' })
       .format(new Date(`${date}T00:00:00`));
-    return `今天 · ${formatted}`;
+    const weekday = new Intl.DateTimeFormat('zh-CN', { weekday: 'long' })
+      .format(new Date(`${date}T00:00:00`));
+    return `今天 · ${day} ${weekday}`;
   }
 
   function showToast(message, { actionLabel = null, onAction = null, duration = 5000 } = {}) {
@@ -269,6 +278,127 @@ export function mountDashboard({ services, runtime }) {
     await taskEditor.openTask(task, document.activeElement);
   }
 
+  /* 批量写入逐条进行：每条都重新取一次 revision，任何一条被其他窗口改过都不会连累其余任务；
+     单条失败只计数，最后统一提示，避免一个冲突把整批回滚成"什么都没发生"。 */
+  async function onBulkAction({ action, tasks, date = null, categoryId = undefined }) {
+    const applied = [];
+    const failures = [];
+    for (const task of tasks) {
+      try {
+        const fresh = await taskService.getTask(task.id);
+        let next;
+        if (action === 'reschedule') {
+          next = await taskService.reschedule(fresh.id, date, fresh.revision);
+          applied.push({ id: fresh.id, previous: fresh.scheduledDate });
+        } else if (action === 'category') {
+          next = await taskService.edit(fresh.id, { categoryId }, fresh.revision);
+          applied.push({ id: fresh.id, previous: fresh.categoryId });
+        } else if (action === 'trash') {
+          next = await taskService.trash(fresh.id, fresh.revision);
+          applied.push({ id: fresh.id, previous: null });
+        } else {
+          throw new Error(`不支持的批量操作: ${action}`);
+        }
+        await runtime.notifyTaskChanged(next.task.id);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    await controller.refresh();
+    if (applied.length === 0) {
+      showToast(failures[0]?.message || '批量操作没有完成，请重试。');
+      return { applied: 0, failed: failures.length };
+    }
+    const failureNote = failures.length > 0 ? `，${failures.length} 项未完成` : '';
+    const successText = action === 'reschedule'
+      ? `已安排 ${applied.length} 项到 ${formatLocalDay(date)}`
+      : action === 'category'
+        ? `已为 ${applied.length} 项设置分类`
+        : `已移入回收站 ${applied.length} 项`;
+    showToast(`${successText}${failureNote}`, {
+      actionLabel: '撤销',
+      duration: action === 'trash' ? TRASH_UNDO_WINDOW : 5000,
+      onAction: async () => {
+        try {
+          for (const item of applied) {
+            const fresh = await taskService.getTask(item.id);
+            if (action === 'trash') {
+              await taskService.untrash(fresh.id, fresh.revision);
+            } else if (action === 'category') {
+              await taskService.edit(fresh.id, { categoryId: item.previous }, fresh.revision);
+            } else {
+              await taskService.reschedule(fresh.id, item.previous, fresh.revision);
+            }
+            await runtime.notifyTaskChanged(fresh.id);
+          }
+          await controller.refresh();
+          showToast('已撤销批量操作');
+        } catch (error) {
+          onError(error);
+        }
+      },
+    });
+    return { applied: applied.length, failed: failures.length };
+  }
+
+  /* “结束今天”：把未完成顺延到明天，可选记下明天第一件事。
+     逾期任务不参与顺延，避免把债务悄悄挪走；所有写入都能从提示条整体撤销。 */
+  async function onEndToday({ planned = [], overdue = [], completed = [] } = {}) {
+    const choice = await dayClose.open({
+      completedCount: completed.length,
+      plannedCount: planned.length,
+      overdueCount: overdue.length,
+    });
+    if (choice === null) return;
+    const tomorrow = dateOffset(new Date(), 1);
+    const postponed = [];
+    let failed = 0;
+    if (choice.postpone) {
+      for (const task of planned) {
+        try {
+          const fresh = await taskService.getTask(task.id);
+          if (fresh.trashedAt !== null || ['completed', 'cancelled'].includes(fresh.lifecycle)) continue;
+          if (fresh.scheduledDate !== toLocalDate(new Date())) continue;
+          await taskService.reschedule(fresh.id, tomorrow, fresh.revision);
+          postponed.push({ id: fresh.id, previous: fresh.scheduledDate });
+          await runtime.notifyTaskChanged(fresh.id);
+        } catch {
+          failed += 1;
+        }
+      }
+    }
+    let created = null;
+    if (choice.firstThing !== '') {
+      const result = await taskService.create({ title: choice.firstThing, scheduledDate: tomorrow });
+      created = result.task;
+      await runtime.notifyTaskChanged(created.id);
+    }
+    await controller.refresh();
+    const parts = [];
+    if (postponed.length > 0) parts.push(`已顺延 ${postponed.length} 项到明天`);
+    if (created !== null) parts.push('明天第一件事已记下');
+    if (failed > 0) parts.push(`${failed} 项未顺延`);
+    const canUndo = postponed.length > 0 || created !== null;
+    showToast(parts.length > 0 ? `今天收尾完成：${parts.join('，')}` : '今天已收尾', canUndo ? {
+      actionLabel: '撤销',
+      duration: 8000,
+      onAction: async () => {
+        try {
+          if (created !== null) await taskService.undoCreate(created.id, created.revision);
+          for (const item of postponed) {
+            const fresh = await taskService.getTask(item.id);
+            await taskService.reschedule(fresh.id, item.previous, fresh.revision);
+            await runtime.notifyTaskChanged(fresh.id);
+          }
+          await controller.refresh();
+          showToast('已撤销收尾');
+        } catch (error) {
+          onError(error);
+        }
+      },
+    } : {});
+  }
+
   const viewOptions = {
     root,
     query,
@@ -284,6 +414,10 @@ export function mountDashboard({ services, runtime }) {
     confirmAction,
     resourceService,
     getResourceCounts,
+    onBulkAction,
+    onEndToday,
+    // 分诊器在 controller 之后创建：视图只保留一个晚绑定的入口。
+    onTriage: () => triage?.open(),
   };
   const views = {
     today: createTodayView(viewOptions),
@@ -304,6 +438,8 @@ export function mountDashboard({ services, runtime }) {
       csvService,
       settingsRepository,
       backupService,
+      snapshotService,
+      onNotify: (message) => showToast(message),
       onDataChanged: () => controller.refresh(),
       onError,
       capabilities,
@@ -327,6 +463,25 @@ export function mountDashboard({ services, runtime }) {
     onRendered: () => navBadges.refresh(),
   });
 
+  triage = createTriage({
+    dialog: document.querySelector('#triage-dialog'),
+    query,
+    taskService,
+    subtaskService,
+    today: () => toLocalDate(new Date()),
+    notifyChanged: (taskId) => runtime.notifyTaskChanged(taskId),
+    onClose: () => controller.refresh(),
+    onError,
+  });
+  const dayClose = createDayClose({ dialog: document.querySelector('#day-close-dialog') });
+  const search = createSearch({
+    dialog: document.querySelector('#search-dialog'),
+    query,
+    today: () => toLocalDate(new Date()),
+    onOpenTask: (taskId) => onEdit(taskId),
+    onError,
+  });
+
   const resourcePicker = createResourcePicker({
     dialog: document.querySelector('#resource-dialog'),
     resourceService,
@@ -343,6 +498,9 @@ export function mountDashboard({ services, runtime }) {
     subtaskService,
     onCreate: (input) => controller.createTask(input),
     onUpdate: (taskId, changes, revision) => controller.editTask(taskId, changes, revision),
+    getRecurringTemplate: (seriesId) => recurringService.getTemplate(seriesId),
+    onUpdateRecurring: (templateId, recurrence) => recurringService.updateTemplate(templateId, recurrence),
+    onStopRecurring: (templateId) => recurringService.stopTemplate(templateId),
     onCreateRecurring: (input) => recurringService.createTemplate(input).then(async (result) => {
       await runtime.notifyTaskChanged(result.task.id);
       await controller.refresh();
@@ -459,6 +617,15 @@ export function mountDashboard({ services, runtime }) {
     button.addEventListener('click', () => dayDialog.close());
   });
 
+  // 全局搜索始终可用（包括正在输入时）；已有其他对话框打开时让位，
+  // 避免在编辑任务的过程中又叠一层搜索。
+  document.addEventListener('keydown', (event) => {
+    if (event.repeat || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+    event.preventDefault();
+    if (document.querySelector('dialog[open]') !== null) return;
+    search.open();
+  });
+
   document.querySelector('#quick-add-date').addEventListener('change', (event) => {
     document.querySelector('#quick-add-custom-field').hidden = event.target.value !== 'custom';
     clearQuickAddDateError();
@@ -549,14 +716,15 @@ export function mountDashboard({ services, runtime }) {
       document.querySelector('#quick-add-title')?.focus();
     },
     focusSearch: () => {
-      const search = document.querySelector('input[type="search"]');
+      // 只认全部任务页的筛选框：全局查找浮层里也有 type=search，不能误聚焦到隐藏对话框。
+      const search = document.querySelector('#task-filters input[name="text"]');
       if (search !== null) {
         search.focus();
         return;
       }
       // 搜索框只存在于全部任务页：先导航过去，渲染完成后再把焦点交给它。
       void navigate('all').then(() => {
-        document.querySelector('input[type="search"]')?.focus();
+        document.querySelector('#task-filters input[name="text"]')?.focus();
       }).catch(onError);
     },
     enabledViews: capabilities.views,
@@ -568,6 +736,57 @@ export function mountDashboard({ services, runtime }) {
   });
 
   document.querySelector('#workspace-date').textContent = formatWorkspaceDate(toLocalDate(new Date()));
+
+  /* 早间摘要每天只说一次：即使当天没有任务也记下日期，
+     避免用户反复打开工作台时被同一条提示重复打断。 */
+  async function maybeShowMorningBrief(settings) {
+    if (capabilities.reminders !== true || settings?.morningBrief !== true) return;
+    const date = toLocalDate(new Date());
+    const metadata = await settingsRepository.getMetadata() ?? {};
+    if (metadata.lastMorningBriefDate === date) return;
+    const tasks = await query.today(date);
+    const planned = tasks.filter((task) => task.scheduledDate === date
+      && task.trashedAt === null
+      && !['completed', 'cancelled'].includes(task.lifecycle));
+    await settingsRepository.saveMetadata({ ...metadata, lastMorningBriefDate: date });
+    if (planned.length === 0) return;
+    const nextDue = planned
+      .filter((task) => task.dueTime !== null)
+      .sort((left, right) => left.dueTime.localeCompare(right.dueTime))[0];
+    showToast(`今天有 ${planned.length} 项待办${nextDue ? `，最近 ${nextDue.dueTime} 截止` : ''}。`, { duration: 8000 });
+  }
+
+  /* 每天第一次打开工作台留一份恢复点；失败不打扰主流程，
+     快照是安全网而不是用户正在做的事。 */
+  async function createDailySnapshot() {
+    if (capabilities.snapshots !== true || snapshotService === null) return;
+    try {
+      await snapshotService.ensureDaily();
+    } catch {
+      // 配额不足或数据库升级失败时保持安静，避免每次打开都弹同一条错误。
+    }
+  }
+
+  /* 30 天没有导出就提醒一次；本地快照不算导出，
+     因为它和原数据在同一块磁盘上，设备损坏时一起丢失。 */
+  async function maybeRemindBackup() {
+    if (capabilities.snapshots !== true || snapshotService === null) return;
+    const metadata = await settingsRepository.getMetadata() ?? {};
+    const days = metadata.lastExportedAt === undefined || metadata.lastExportedAt === null
+      ? null
+      : Math.floor((Date.now() - Date.parse(metadata.lastExportedAt)) / 86400000);
+    if (days !== null && days < 30) return;
+    // 首次使用时还没有任何任务就先不提醒：先让用户开始记录，再谈备份。
+    if (days === null && (await query.all()).length === 0) return;
+    const date = toLocalDate(new Date());
+    if (metadata.lastBackupReminderDate === date) return;
+    await settingsRepository.saveMetadata({ ...metadata, lastBackupReminderDate: date });
+    showToast(days === null ? '还没有导出过 JSON 备份，建议现在导出一份。' : `已经 ${days} 天没有导出备份，建议现在导出一份。`, {
+      actionLabel: '去导出',
+      duration: 10000,
+      onAction: () => navigate('settings').catch(onError),
+    });
+  }
 
   async function initialize() {
     let settings;
@@ -583,6 +802,9 @@ export function mountDashboard({ services, runtime }) {
       app.hidden = false;
     }
     await navigate(readRoute() || DEFAULT_ROUTE).catch(onError);
+    await maybeShowMorningBrief(settings).catch(onError);
+    await createDailySnapshot();
+    await maybeRemindBackup().catch(onError);
   }
 
   initialize().catch(onError);

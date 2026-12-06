@@ -1,4 +1,4 @@
-import { toLocalDate } from '../domain/dates.js';
+import { isDueTimePassed, toLocalDate } from '../domain/dates.js';
 import { TaskRepository } from '../data/task-repository.js';
 import { TaskService } from '../services/task-service.js';
 import { SubtaskService } from '../services/subtask-service.js';
@@ -108,11 +108,21 @@ function confirmCascade(count) {
 
 function taskMarkup(task, today) {
   const overdue = task.scheduledDate !== null && task.scheduledDate < today;
-  const detail = overdue ? '逾期' : (task.startTime ?? '无时间');
+  const duePassed = isDueTimePassed(task, today);
+  // Popup 空间只够一个时间信息：有截止时间就报截止，过点后直接说"已过"，
+  // 让用户在打开扩展的两秒内知道哪件事已经拖过时间。
+  const detail = overdue
+    ? '逾期'
+    : duePassed
+      ? `已过 ${task.dueTime}`
+      : task.dueTime !== null
+        ? `截止 ${task.dueTime}`
+        : (task.startTime ?? '无时间');
+  const alert = overdue || duePassed;
   const checked = task.lifecycle === 'completed';
   // 完成是 Popup 里的“立刻推进”动作：用真正的按钮与 role="checkbox"，
   // 与工作台任务行的圆圈完全一致的语义，而不是看起来能点却不可点的静态符号。
-  return `<li class="task-row"><button class="task-row__check" type="button" role="checkbox" aria-checked="${checked}" aria-label="完成任务：${escapeHtml(task.title)}" data-action="complete" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}">${checked ? '✓' : ''}</button><span class="task-row__title" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</span><span class="task-row__detail${overdue ? ' task-row__detail--overdue' : ''}">${detail}</span></li>`;
+  return `<li class="task-row"><button class="task-row__check" type="button" role="checkbox" aria-checked="${checked}" aria-label="完成任务：${escapeHtml(task.title)}" data-action="complete" data-task-id="${escapeHtml(task.id)}" data-revision="${task.revision}">${checked ? '✓' : ''}</button><span class="task-row__title" title="${escapeHtml(task.title)}">${escapeHtml(task.title)}</span><span class="task-row__detail${alert ? ' task-row__detail--overdue' : ''}">${detail}</span></li>`;
 }
 
 const repository = new TaskRepository();

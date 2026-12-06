@@ -41,6 +41,9 @@ export function createTaskEditor({
   onCreate,
   onCreateRecurring = onCreate,
   onUpdate,
+  getRecurringTemplate = null,
+  onUpdateRecurring = null,
+  onStopRecurring = null,
   onCopy,
   onReload,
   resourceService,
@@ -56,6 +59,7 @@ export function createTaskEditor({
   const conflict = dialog.querySelector('[data-editor-conflict]');
   const saveState = dialog.querySelector('[data-editor-save-state]');
   const submit = form.querySelector('[data-editor-submit]');
+  const autosaveHint = dialog.querySelector('[data-editor-autosave-hint]');
   const closeLabel = dialog.querySelector('[data-editor-close-label]');
   const category = field(form, 'categoryId');
   const categoryHint = dialog.querySelector('[data-category-empty-hint]');
@@ -70,6 +74,7 @@ export function createTaskEditor({
   const subtaskCreate = dialog.querySelector('[data-subtask-create]');
   let tags = [];
   let currentTask = null;
+  let currentTemplate = null;
   let trigger = null;
   let anchorTaskId = null;
   let subtaskBusy = false;
@@ -84,6 +89,7 @@ export function createTaskEditor({
   }
   const recurring = field(form, 'recurring');
   const recurringFields = dialog.querySelector('[data-recurring-fields]');
+  const seriesHint = dialog.querySelector('[data-recurring-series-hint]');
   const resourceCount = dialog.querySelector('[data-resource-count]');
   const resourceList = dialog.querySelector('[data-resource-list]');
   const groupRows = new Map(
@@ -143,7 +149,7 @@ export function createTaskEditor({
   }
 
   function recurringSummary() {
-    if (!recurring.checked) return '不重复';
+    if (!recurring.checked) return currentTemplate === null ? '不重复' : '已停止';
     const frequency = field(form, 'recurrenceFrequency').value;
     const interval = Number(field(form, 'recurrenceInterval').value);
     if (frequency === 'custom') {
@@ -262,7 +268,7 @@ export function createTaskEditor({
   }
 
   function readChanges() {
-    return {
+    const changes = {
       title: field(form, 'title').value,
       scheduledDate: valueOrNull(field(form, 'scheduledDate')),
       priority: field(form, 'priority').value,
@@ -273,6 +279,12 @@ export function createTaskEditor({
       dueTime: valueOrNull(field(form, 'dueTime')),
       starred: field(form, 'starred').checked,
     };
+    // 系列任务的重复规则随自动保存一起提交；非系列任务不携带这个字段，
+    // 避免把"新建时是否重复"混进普通编辑。
+    if (currentTemplate !== null) {
+      changes.recurrence = readRecurringForm(form)?.recurrence ?? null;
+    }
+    return changes;
   }
 
   function renderSaveState({ state, error }) {
@@ -295,6 +307,15 @@ export function createTaskEditor({
     if (currentTask === null) return draft;
     const result = await onUpdate(currentTask.id, draft, currentTask.revision);
     currentTask = result.task;
+    if (currentTemplate !== null && onUpdateRecurring !== null && onStopRecurring !== null) {
+      const nextRule = draft.recurrence ?? null;
+      if (nextRule === null) {
+        if (currentTemplate.active) currentTemplate = await onStopRecurring(currentTemplate.id);
+      } else if (!currentTemplate.active
+        || recurrenceKey(currentTemplate.recurrence) !== recurrenceKey(nextRule)) {
+        currentTemplate = await onUpdateRecurring(currentTemplate.id, nextRule);
+      }
+    }
     title.textContent = currentTask.title;
     return draft;
   }
@@ -320,6 +341,28 @@ export function createTaskEditor({
       || field(form, 'recurrenceFrequency').value !== 'custom';
   }
 
+  function recurrenceKey(recurrence) {
+    if (recurrence === null) return '';
+    return `${recurrence.frequency}:${recurrence.interval}:${recurrence.unit ?? ''}`;
+  }
+
+  /* 已有系列任务打开时把模板规则带回编辑器：之前这里整组隐藏，
+     用户看得见"每周"的摘要却没有任何地方能改频率或停止重复。 */
+  function applyRecurringTemplate(template) {
+    const visible = template !== null && template !== undefined;
+    setGroupVisible('recurring', visible);
+    if (seriesHint !== null) seriesHint.hidden = !visible;
+    recurring.checked = visible && template.active !== false;
+    if (visible) {
+      const rule = template.recurrence ?? {};
+      field(form, 'recurrenceFrequency').value = rule.frequency ?? 'weekly';
+      field(form, 'recurrenceInterval').value = String(rule.interval ?? 1);
+      field(form, 'recurrenceUnit').value = rule.unit ?? 'day';
+    }
+    updateRecurringVisibility();
+    renderGroupSummaries();
+  }
+
   function errorMessage(error) {
     if (error?.name === 'ValidationError') return error.message;
     return '任务没有保存。你的输入还在，请重试。';
@@ -340,15 +383,18 @@ export function createTaskEditor({
     collapseGroups();
     autosave.cancel();
     currentTask = null;
+    currentTemplate = null;
     anchorTaskId = null;
     trigger = document.activeElement;
     title.textContent = '新增任务';
     closeLabel.textContent = '取消';
     submit.hidden = false;
+    autosaveHint.hidden = true;
     form.reset();
     dirty = false;
     recurring.checked = false;
     setGroupVisible('recurring', true);
+    if (seriesHint !== null) seriesHint.hidden = true;
     setGroupVisible('resources', false);
     setGroupVisible('subtasks', false);
     updateRecurringVisibility();
@@ -379,15 +425,24 @@ export function createTaskEditor({
     autosave.cancel();
     if (!dialog.open) anchorTaskId = task.id;
     currentTask = task;
+    currentTemplate = null;
     trigger = sourceElement;
     title.textContent = task.title;
     closeLabel.textContent = '关闭';
     submit.hidden = true;
+    autosaveHint.hidden = false;
     form.reset();
     dirty = false;
     recurring.checked = false;
     setGroupVisible('recurring', false);
     updateRecurringVisibility();
+    // 模板与分类、标签并行读取：串行会拖慢抽屉首屏，而模板只影响"更多选项"里的
+    // 一个分组，晚一帧出现也不会打断标题编辑。
+    const templatePromise = task.seriesId !== null
+      && task.seriesId !== undefined
+      && getRecurringTemplate !== null
+      ? getRecurringTemplate(task.seriesId).catch(() => null)
+      : Promise.resolve(null);
     const categories = await getCategories();
     if (requestId !== openRequest) return;
     populateCategories(categories, task.categoryId);
@@ -401,6 +456,10 @@ export function createTaskEditor({
     field(form, 'dueTime').value = task.dueTime ?? '';
     field(form, 'starred').checked = Boolean(task.starred);
     renderStar();
+    const template = await templatePromise;
+    if (requestId !== openRequest) return;
+    currentTemplate = template ?? null;
+    applyRecurringTemplate(currentTemplate);
     autosave.reset(readChanges());
     conflict.hidden = true;
     showMessage('');

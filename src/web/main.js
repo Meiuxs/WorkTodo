@@ -69,6 +69,8 @@ async function main() {
         badges: false,
         resources: true,
         welcome: false,
+        reminders: false,
+        snapshots: false,
         serverData: true,
         views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'resources', 'all', 'completed', 'trash', 'history', 'settings'],
         settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'],

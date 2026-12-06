@@ -417,7 +417,7 @@ export class BackupService {
     return JSON.stringify(snapshot, null, 2);
   }
 
-  async createBackup({ includeBlobs = false } = {}) {
+  async createBackup({ includeBlobs = false, trackExport = true } = {}) {
     const snapshot = await this.#repository.exportAll();
     const resourceSnapshot = this.#resourceRepository?.exportAll
       ? await this.#resourceRepository.exportAll({ includeBlobs })
@@ -449,8 +449,19 @@ export class BackupService {
         : resources.filter((resource) => resource.storageMode === 'copy').length,
       settings: (await this.#settingsRepository.getSettings()) ?? {},
     };
-    await this.#saveMetadata({ lastExportedAt: backup.exportedAt });
+    // 本地快照不是用户导出：不更新 lastExportedAt，否则“多久没备份”的提示会被快照悄悄重置。
+    if (trackExport) await this.#saveMetadata({ lastExportedAt: backup.exportedAt });
     return clone(backup);
+  }
+
+  /* 快照要能完整回到恢复点：JSON 不承载 Blob，文件副本单独取一次，
+     与 backup 一起存进 IndexedDB，恢复时再按资源 id 注入。 */
+  async exportBlobCopies() {
+    if (!this.#resourceRepository?.exportAll) return [];
+    const snapshot = await this.#resourceRepository.exportAll({ includeBlobs: true });
+    return snapshot.resources
+      .filter((resource) => resource.blob instanceof Blob)
+      .map((resource) => [resource.id, resource.blob]);
   }
 
   async previewImport(text) {

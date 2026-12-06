@@ -184,6 +184,24 @@ function categoryRows(categories) {
   return categories.map((item) => categoryRow(item)).join('');
 }
 
+function snapshotTime(iso) {
+  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
+    .format(new Date(iso));
+}
+
+function snapshotRows(snapshots) {
+  if (snapshots.length === 0) {
+    return '<p class="field-hint">还没有本地快照；每天首次打开工作台会自动创建。</p>';
+  }
+  return `<ul class="snapshot-list">${snapshots.map((snapshot) => `<li class="snapshot-row">
+    <div class="snapshot-row__body">
+      <strong>${escapeHtml(snapshotTime(snapshot.createdAt))}</strong>
+      <span>任务 ${snapshot.taskCount} · 资料 ${snapshot.resourceCount} · ${Math.max(1, Math.round(snapshot.size / 1024))} KB</span>
+    </div>
+    <button type="button" class="button-secondary" data-snapshot-restore="${escapeHtml(snapshot.id)}">恢复</button>
+  </li>`).join('')}</ul>`;
+}
+
 export function createSettingsView({
   root,
   taskService,
@@ -192,9 +210,11 @@ export function createSettingsView({
   csvService,
   settingsRepository,
   backupService,
+  snapshotService = null,
+  onNotify = () => {},
   onDataChanged = async () => {},
   onError = () => {},
-  capabilities = { welcome: false, serverData: false, settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
+  capabilities = { welcome: false, serverData: false, settingsSections: ['appearance', 'reminders', 'data', 'categories', 'tags', 'shortcuts', 'danger'] },
   confirmAction = async () => false,
 }) {
   const dataController = new DataManagementController({ backupService });
@@ -295,8 +315,13 @@ export function createSettingsView({
       sections.has('tags') ? tagService.list() : Promise.resolve([]),
     ]);
     if (signal?.aborted) return;
+    // 快照读取失败不能拖垮整个设置页：其他设置仍然要能打开。
+    const snapshots = snapshotService === null ? [] : await snapshotService.list().catch(() => []);
+    if (signal?.aborted) return;
     const metadata = metadataValue ?? {};
     const selectedTheme = THEME_SETTINGS.includes(settings?.theme) ? settings.theme : 'system';
+    const dueReminders = settings?.dueReminders !== false;
+    const morningBrief = settings?.morningBrief === true;
     const dataDescription = capabilities.serverData
       ? '数据保存在服务器数据目录；删除该目录会丢失数据。扩展与本工作台不自动同步。'
       : '扩展卸载会清除本地数据。重要工作请定期导出 JSON 备份。';
@@ -313,7 +338,22 @@ export function createSettingsView({
           <option value="dark">深色</option>
         </select>
       </label>
-      ${capabilities.welcome ? '<p class="settings-help"><span>需要快速回顾操作方法？</span> <a href="../welcome/index.html" target="_blank" rel="noopener">重新查看使用说明</a></p>' : ''}
+      <p class="field-hint">跟随系统时，WorkTodo 会随操作系统在浅色与深色之间切换。</p>
+    </section>`);
+    }
+    if (sections.has('reminders')) {
+      parts.push(`<section class="view-section view-section--panel" aria-labelledby="reminders-heading">
+      <div class="section-heading">
+        <div><h2 id="reminders-heading">提醒</h2><p>提醒在本机触发，不经过服务器，也不需要联网。</p></div>
+      </div>
+      <label class="check-field settings-toggle">
+        <input type="checkbox" data-reminders-due ${dueReminders ? 'checked' : ''}>
+        <span><strong>到期提醒</strong><small>任务到达截止时间时发送系统通知；通知被系统拦截时，工作台仍会标出“已过截止”。</small></span>
+      </label>
+      <label class="check-field settings-toggle">
+        <input type="checkbox" data-reminders-brief ${morningBrief ? 'checked' : ''}>
+        <span><strong>早间摘要</strong><small>每天第一次打开工作台时，提示今天有几项待办和最近的截止时间。</small></span>
+      </label>
     </section>`);
     }
     if (sections.has('data')) {
@@ -328,6 +368,14 @@ export function createSettingsView({
         <label class="button-secondary file-picker">选择导入文件<input id="import-file" type="file" accept="application/json,.json"></label>
       </div>
       <div id="data-state"></div>
+      ${snapshotService === null ? '' : `<div class="snapshot-block" id="snapshot-block">
+        <div class="snapshot-block__head">
+          <h3>本地快照</h3>
+          <button type="button" id="create-snapshot" class="button-secondary">立即创建快照</button>
+        </div>
+        <p class="field-hint">每天首次打开工作台时自动保留一份，最多 7 份；快照保存在本机，恢复时会覆盖当前数据。</p>
+        ${snapshotRows(snapshots)}
+      </div>`}
       <dialog class="modal" id="import-confirm">
         <form method="dialog">
           <h2 data-import-confirm-title>确认导入？</h2>
@@ -391,6 +439,10 @@ export function createSettingsView({
       </table>
     </section>`);
     }
+    /* 使用说明不属于"外观"：放在设置项末尾，需要时能找到，也不打乱主题这一项的心智。 */
+    if (capabilities.welcome) {
+      parts.push('<p class="settings-help settings-help--page"><span>需要快速回顾操作方法？</span> <a href="../welcome/index.html" target="_blank" rel="noopener">重新查看使用说明</a></p>');
+    }
     if (sections.has('danger')) {
       parts.push(`<section class="view-section view-section--danger" aria-labelledby="danger-zone-heading">
       <div class="danger-zone">
@@ -429,6 +481,28 @@ export function createSettingsView({
         }, { signal, onError });
       });
     }
+    const reminderControls = [
+      ['dueReminders', root.querySelector('[data-reminders-due]')],
+      ['morningBrief', root.querySelector('[data-reminders-brief]')],
+    ];
+    for (const [key, control] of reminderControls) {
+      control?.addEventListener('change', () => {
+        runViewAction(async () => {
+          const current = await settingsRepository.getSettings() ?? {};
+          const next = { ...current, [key]: control.checked };
+          try {
+            await settingsRepository.saveSettings(next);
+          } catch (error) {
+            control.checked = !control.checked;
+            throw error;
+          }
+          // 关闭到期提醒后要让后台立即清掉已排的闹钟，而不是等下一次任务变更。
+          if (key === 'dueReminders' && typeof globalThis.chrome?.runtime?.sendMessage === 'function') {
+            try { void globalThis.chrome.runtime.sendMessage({ type: 'REMINDERS_CHANGED' }); } catch { /* 预览环境没有后台 */ }
+          }
+        }, { signal, onError });
+      });
+    }
     renderDataState(signal);
     root.querySelector('#export-backup')?.addEventListener('click', () => {
       runViewAction(() => exportBackup(signal), { signal, onError });
@@ -436,6 +510,32 @@ export function createSettingsView({
     root.querySelector('#export-csv')?.addEventListener('click', () => {
       runViewAction(() => exportCsv(), { signal, onError });
     });
+    if (snapshotService !== null) {
+      root.querySelector('#create-snapshot')?.addEventListener('click', () => {
+        runViewAction(async () => {
+          await snapshotService.create();
+          onNotify('已创建本地快照');
+          if (!signal?.aborted) await render(signal);
+        }, { signal, onError });
+      });
+      root.querySelectorAll('[data-snapshot-restore]').forEach((button) => {
+        button.addEventListener('click', () => {
+          runViewAction(async () => {
+            const snapshot = snapshots.find((item) => item.id === button.dataset.snapshotRestore);
+            if (snapshot === undefined) return;
+            const confirmed = await confirmAction({
+              title: '恢复这份本地快照？',
+              message: `当前任务、资料和设置会被 ${snapshotTime(snapshot.createdAt)} 的快照覆盖；恢复前请确认这段时间的修改不再需要。`,
+              confirmLabel: '恢复快照',
+            });
+            if (!confirmed) return;
+            await snapshotService.restore(snapshot.id);
+            onNotify('已恢复本地快照');
+            await onDataChanged();
+          }, { signal, onError });
+        });
+      });
+    }
     root.querySelector('#import-file')?.addEventListener('change', (event) => {
       const file = event.target.files?.[0];
       if (file === undefined) return;
