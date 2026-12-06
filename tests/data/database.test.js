@@ -142,7 +142,7 @@ test('ensureIndexes 透传索引选项', () => {
   ]);
 });
 
-test('schema v4 创建搜索索引、资料与关联 store', () => {
+test('schema v5 创建搜索索引、资料、关联与快照 store', () => {
   const stores = new Map([
     ['tasks', createStore('tasks')],
     ['categories', createStore('categories')],
@@ -164,11 +164,16 @@ test('schema v4 创建搜索索引、资料与关联 store', () => {
 
   upgradeDatabase(database);
 
-  assert.equal(DATABASE_VERSION, 4);
+  assert.equal(DATABASE_VERSION, 5);
   assert.ok(database.objectStoreNames.contains('searchIndex'));
   assert.deepEqual(stores.get('searchIndex').options, { keyPath: 'taskId' });
   assert.ok(database.objectStoreNames.contains('tags'));
   assert.ok(database.objectStoreNames.contains('recurringTemplates'));
+  assert.ok(database.objectStoreNames.contains('snapshots'));
+  assert.deepEqual(stores.get('snapshots').options, { keyPath: 'id' });
+  assert.deepEqual(stores.get('snapshots').createdIndexes, [
+    { name: 'createdAt', keyPath: 'createdAt', options: undefined },
+  ]);
   assert.deepEqual(stores.get('tags').options, { keyPath: 'id' });
   assert.deepEqual(stores.get('recurringTemplates').options, {
     keyPath: 'id',
@@ -222,7 +227,7 @@ test('schema v4 创建搜索索引、资料与关联 store', () => {
   ]);
 });
 
-test('schema v4 复用现有 store、补建缺失索引并新增资料 store', () => {
+test('schema v5 复用现有 store、补建缺失索引并新增资料与快照 store', () => {
   const tasks = createStore('tasks');
   tasks.createIndex('scheduledDate', 'scheduledDate');
   const stores = new Map([
@@ -238,7 +243,7 @@ test('schema v4 复用现有 store、补建缺失索引并新增资料 store', (
       contains: (name) => stores.has(name),
     },
     createObjectStore: (name, options) => {
-      assert.equal(['resources', 'taskResources', 'resourceBlobs'].includes(name), true);
+      assert.equal(['resources', 'taskResources', 'resourceBlobs', 'snapshots'].includes(name), true);
       const store = createStore(name, options);
       stores.set(name, store);
       return store;
@@ -267,6 +272,7 @@ test('schema v4 复用现有 store、补建缺失索引并新增资料 store', (
   );
   assert.ok(stores.has('resources'));
   assert.ok(stores.has('taskResources'));
+  assert.ok(stores.has('snapshots'));
 });
 
 test('schema v3 游标迁移幂等补齐关系字段、保留旧字段并重建搜索索引', async () => {

@@ -83,15 +83,19 @@ export function createMonthView({
 
       const label = formatMonth(calendar.startDate);
       const currentDate = today();
+      const isCurrentMonth = requestedAnchor.slice(0, 7) === currentDate.slice(0, 7);
       // 表头直接由第一周的真实日期推出星期，这样无论周起始是哪天，列标题都不会错位。
       const weekdays = (calendar.weeks[0] ?? []).map(weekdayLabel);
       root.innerHTML = `<section class="view-section" aria-labelledby="month-heading">
         <div class="section-heading month-heading">
           <div>
-            <div class="month-nav" role="group" aria-label="月份切换">
-              <button type="button" data-month-nav="-1" aria-label="上个月" title="上个月">‹</button>
-              <h2 id="month-heading" data-month-label>${label}</h2>
-              <button type="button" data-month-nav="1" aria-label="下个月" title="下个月">›</button>
+            <div class="month-controls">
+              <div class="month-nav" role="group" aria-label="月份切换">
+                <button type="button" data-month-nav="-1" aria-label="上个月" title="上个月">‹</button>
+                <h2 id="month-heading" data-month-label>${label}</h2>
+                <button type="button" data-month-nav="1" aria-label="下个月" title="下个月">›</button>
+              </div>
+              ${isCurrentMonth ? '' : '<button type="button" class="button-text month-today" data-month-today>回到今天</button>'}
             </div>
             <p>按月查看任务分布。</p>
           </div>
@@ -186,6 +190,13 @@ export function createMonthView({
           anchor = shiftMonth(anchor, Number(button.dataset.monthNav));
           runViewAction(() => this.render(signal), { signal, onError });
         });
+      });
+
+      // 翻到别的月份后提供一条回到今天的近路，不必反复点箭头或记快捷键。
+      root.querySelector('[data-month-today]')?.addEventListener('click', () => {
+        if (dayDialog?.open) dayDialog.close();
+        anchor = today();
+        runViewAction(() => this.render(signal), { signal, onError });
       });
 
       syncDayDialog(calendar, tags);

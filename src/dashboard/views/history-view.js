@@ -128,6 +128,7 @@ export function createHistoryView({
         ? '完成率暂无计划'
         : `完成率 ${completionPercent}%`;
       const todayDate = today();
+      const dailyNoun = requestedAnchor === todayDate ? '今天' : '这一天';
       // 本周无任何完成/计划数据时，柱状图会成一片贴地的等高平线；
       // 用一层居中水印说明“以后会在这里长趋势”，给新用户建立预期而不误导为未加载。
       const hasWeeklyData = weeklyDays.some((day) => (day.completedCount ?? 0) > 0 || (day.plannedCount ?? 0) > 0);
@@ -135,11 +136,11 @@ export function createHistoryView({
         ? `<div class="history-breakdown__heading"><h3 id="history-breakdown-heading">工作节奏</h3><span>用每天的完成量看变化，不只看一个百分比。</span></div>
           <div class="history-days${hasWeeklyData ? '' : ' history-days--empty'}" role="list" aria-label="本周每日完成量">${renderWeeklyDays(weeklyDays, todayDate)}${hasWeeklyData ? '' : '<p class="history-days__hint" aria-hidden="true">本周暂无数据，完成任务后将在此生成趋势图。</p>'}</div>
           <div class="history-legend"><span>柱高表示完成项数；延期或待处理见日期下方状态。</span></div>`
-        : `<div class="history-breakdown__heading"><h3 id="history-breakdown-heading">今日回顾</h3><span>日视图优先查看完成事项，不强行展示趋势。</span></div>
-          <p class="history-day-summary">${summary.completedCount === 0 ? '今天还没有完成记录，先完成一件小事，再回来看看进度。' : `今天完成 ${summary.completedCount} 项，计划任务 ${summary.plannedCount} 项。`}</p>`;
+        : `<div class="history-breakdown__heading"><h3 id="history-breakdown-heading">当日完成</h3><span>日视图优先查看完成事项，不强行展示趋势。</span></div>
+          <p class="history-day-summary">${summary.completedCount === 0 ? `${dailyNoun}还没有完成记录，先完成一件小事，再回来看看进度。` : `${dailyNoun}完成 ${summary.completedCount} 项，计划任务 ${summary.plannedCount} 项。`}</p>`;
       root.innerHTML = `<section class="view-section" aria-labelledby="history-heading">
         <div class="section-heading">
-          <div><h2 id="history-heading">工作记录</h2><p>完成记录看实际完成日期，计划任务看计划日期。</p></div>
+          <div><h2 id="history-heading">${requestedMode === 'daily' ? '单日回顾' : '本周回顾'}</h2><p>完成记录看实际完成日期，计划任务看计划日期。</p></div>
           <div class="segmented-control" role="group" aria-label="记录范围">
             <button type="button" data-history-mode="daily" aria-pressed="${requestedMode === 'daily'}">按日</button>
             <button type="button" data-history-mode="weekly" aria-pressed="${requestedMode === 'weekly'}">按周</button>

@@ -70,12 +70,18 @@ function queryFilters(filters) {
   };
 }
 
-export function createAllTasksView({ root, query, taskService, tagService, today, onAction, onEdit, onError, getResourceCounts, resourceService, showResourceFilter = true }) {
+export function createAllTasksView({ root, query, taskService, tagService, today, onAction, onEdit, onError, getResourceCounts, resourceService, showResourceFilter = true, onBulkAction = null }) {
   let filters = hashFilters();
   let categories = [];
   let tags = [];
   let searchTimer;
   let listVersion = 0;
+  // 批量状态只活在当前视图会话里：切走再回来应回到普通浏览，
+  // 而不是带着一批看不见的选中项执行下一次批量动作。
+  let selecting = false;
+  let renderedSelecting = false;
+  const selected = new Set();
+  let currentTasks = [];
   // 高级筛选的展开态不进 hash：它是"我正在看哪几个条件"的临时姿势，
   // 真正的条件是 filter 值本身——有条件时面板自动展开，无条件时保持收起。
   let advancedOpen = false;
@@ -100,6 +106,12 @@ export function createAllTasksView({ root, query, taskService, tagService, today
         ? tasks.filter((task) => (resourceCounts.get(task.id) ?? 0) === 0)
         : tasks;
     const { topLevel, childrenByParent } = await arrangeSubtasks(query, visibleTasks);
+    currentTasks = topLevel;
+    // 选中项必须仍在当前结果里：条件变化后静默保留会让"批量删除"波及看不到的任务。
+    const visibleIds = new Set(topLevel.map((task) => task.id));
+    for (const id of selected) {
+      if (!visibleIds.has(id)) selected.delete(id);
+    }
     const filterCount = root.querySelector('#filter-count');
     if (filterCount === null) return;
     renderTaskList(listRoot, topLevel, {
@@ -110,11 +122,14 @@ export function createAllTasksView({ root, query, taskService, tagService, today
       tags,
       resourceCounts,
       childrenByParent,
+      selectable: selecting,
+      selectedIds: selected,
       // 筛选后为空时必然至少有一个条件，此时“清空筛选”一定可见，
       // 所以这里只说动作、不用描述方位。
       emptyMessage: '没有符合当前筛选条件的任务，调整条件或清空筛选即可回到全部结果。',
     });
     filterCount.textContent = `显示 ${topLevel.length} 项`;
+    syncBulkBar();
   }
 
   function readFilters() {
@@ -144,6 +159,69 @@ export function createAllTasksView({ root, query, taskService, tagService, today
     clear.hidden = activeFilterCount(filters) === 0;
   }
 
+  function bulkBarMarkup() {
+    return `<div class="bulk-bar" id="bulk-bar" role="group" aria-label="批量操作">
+      <strong class="bulk-bar__count" data-bulk-count aria-live="polite">已选 ${selected.size} 项</strong>
+      <label>安排到<input type="date" data-bulk-date aria-label="批量安排日期"></label>
+      <button type="button" class="button-secondary" data-bulk="reschedule" disabled>应用日期</button>
+      <label>分类<select data-bulk-category aria-label="批量设置分类">
+        <option value="">选择分类</option>
+        <option value="__none">未设置分类</option>
+        ${categories.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml(item.name)}</option>`).join('')}
+      </select></label>
+      <button type="button" class="button-secondary" data-bulk="category" disabled>应用分类</button>
+      <button type="button" class="button-danger" data-bulk="trash" disabled>移入回收站</button>
+      <button type="button" class="button-text" data-bulk="cancel">退出批量</button>
+    </div>`;
+  }
+
+  function syncBulkBar() {
+    const bar = root.querySelector('#bulk-bar');
+    if (bar === null) return;
+    bar.querySelector('[data-bulk-count]').textContent = `已选 ${selected.size} 项`;
+    const date = bar.querySelector('[data-bulk-date]').value;
+    const category = bar.querySelector('[data-bulk-category]').value;
+    bar.querySelector('[data-bulk="reschedule"]').disabled = selected.size === 0 || date === '';
+    bar.querySelector('[data-bulk="category"]').disabled = selected.size === 0 || category === '';
+    bar.querySelector('[data-bulk="trash"]').disabled = selected.size === 0;
+  }
+
+  /* 批量动作一次性提交给外壳：视图只负责收集选中项和表单值，
+     逐条写入、撤销与提示由 app 统一处理，避免这里再复制一套变更广播。 */
+  async function applyBulk(action, signal, rerender) {
+    const bar = root.querySelector('#bulk-bar');
+    if (bar === null || selected.size === 0) return;
+    const tasks = currentTasks.filter((task) => selected.has(task.id));
+    if (tasks.length === 0) return;
+    const payload = { action, tasks };
+    if (action === 'reschedule') {
+      const date = bar.querySelector('[data-bulk-date]').value;
+      if (date === '') return;
+      payload.date = date;
+    } else if (action === 'category') {
+      const value = bar.querySelector('[data-bulk-category]').value;
+      if (value === '') return;
+      payload.categoryId = value === '__none' ? null : value;
+    }
+    // 先退出批量再提交：onBulkAction 内部会刷新视图，此时若还停在批量态，
+    // 刷新出来的页面会继续带着批量条和选中项。
+    const chosen = new Set(selected);
+    selected.clear();
+    selecting = false;
+    try {
+      await onBulkAction?.(payload);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') return;
+      // 失败时把选中项交还给用户，改完条件可直接重试。
+      selecting = true;
+      for (const id of chosen) selected.add(id);
+      await rerender();
+      throw error;
+    }
+    if (signal?.aborted) return;
+    await rerender();
+  }
+
   return {
     async render(signal) {
       // hash 是筛选的唯一来源：导航离开再回来（或在地址栏改条件）都以它为准。
@@ -160,8 +238,11 @@ export function createAllTasksView({ root, query, taskService, tagService, today
       const activeCount = activeFilterCount(filters);
       root.innerHTML = `<section class="view-section" aria-labelledby="all-tasks-heading">
         <div class="section-heading">
-          <div><h2 id="all-tasks-heading">全部任务</h2></div>
-          <span id="filter-count" class="filter-count">显示 0 项</span>
+          <div><h2 id="all-tasks-heading">任务列表</h2></div>
+          <div class="all-tasks__actions">
+            <span id="filter-count" class="filter-count">显示 0 项</span>
+            <button type="button" class="button-text" id="toggle-bulk" aria-pressed="${selecting}">${selecting ? '退出批量' : '批量管理'}</button>
+          </div>
         </div>
         <form class="filters" id="task-filters">
           <div class="filters__primary">
@@ -186,8 +267,10 @@ export function createAllTasksView({ root, query, taskService, tagService, today
             ${showResourceFilter ? `<label>资料<select name="hasResources"><option value="">全部</option><option value="true" ${filters.hasResources === 'true' ? 'selected' : ''}>有资料</option><option value="false" ${filters.hasResources === 'false' ? 'selected' : ''}>无资料</option></select></label>` : ''}
           </div>
         </form>
+        ${selecting ? bulkBarMarkup() : ''}
         <div id="all-tasks-list"></div>
       </section>`;
+      renderedSelecting = selecting;
       syncFilterControls();
       const form = root.querySelector('#task-filters');
       root.querySelector('#toggle-advanced').addEventListener('click', () => {
@@ -214,10 +297,48 @@ export function createAllTasksView({ root, query, taskService, tagService, today
         writeParams(filters);
         runViewAction(() => this.render(signal), { signal, onError });
       });
+      root.querySelector('#toggle-bulk').addEventListener('click', () => {
+        selecting = !selecting;
+        if (!selecting) selected.clear();
+        runViewAction(() => this.render(signal), { signal, onError });
+      });
+      // 行内复选框是动态渲染的，监听挂在列表容器上：刷新列表不会丢事件。
+      root.querySelector('#all-tasks-list').addEventListener('change', (event) => {
+        const checkbox = event.target.closest('[data-select-task]');
+        if (checkbox === null) return;
+        if (checkbox.checked) selected.add(checkbox.dataset.selectTask);
+        else selected.delete(checkbox.dataset.selectTask);
+        syncBulkBar();
+      });
+      const bulkBar = root.querySelector('#bulk-bar');
+      if (bulkBar !== null) {
+        bulkBar.addEventListener('input', () => syncBulkBar());
+        bulkBar.addEventListener('change', () => syncBulkBar());
+        bulkBar.addEventListener('click', (event) => {
+          const button = event.target.closest('[data-bulk]');
+          if (button === null) return;
+          if (button.dataset.bulk === 'cancel') {
+            selecting = false;
+            selected.clear();
+            runViewAction(() => this.render(signal), { signal, onError });
+            return;
+          }
+          // 视口窄时批量条会换行，动作区保持在按钮上，避免整条重绘。
+          runViewAction(
+            () => applyBulk(button.dataset.bulk, signal, () => this.render(signal)),
+            { signal, onError },
+          );
+        });
+      }
       await refreshList(signal);
     },
 
     async patch(signal) {
+      // 进入或退出批量时整块重绘：补丁只改行内容，没法补上复选框与批量条。
+      if (renderedSelecting !== selecting) {
+        await this.render(signal);
+        return;
+      }
       let tasks;
       try {
         tasks = await query.search(queryFilters(filters));

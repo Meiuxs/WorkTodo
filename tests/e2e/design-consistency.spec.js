@@ -52,6 +52,8 @@ test('已完成空状态使用动作文案且不留下多余分割线', async ({
 test('相邻区块只在需要处保留一条边线，不出现成对的分隔线', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await createTodayTask(dashboard, '用于校验边线的任务');
+  // 等任务行真正渲染出来再读样式：快速新增是异步写入，空状态与列表的边线来源不同。
+  await expect(dashboard.getByRole('button', { name: '用于校验边线的任务', exact: true })).toBeVisible();
 
   const borders = await dashboard.evaluate(() => {
     const read = (selector, prop) => {
@@ -68,9 +70,9 @@ test('相邻区块只在需要处保留一条边线，不出现成对的分隔�
     };
   });
 
-  // 摘要区保留顶线；底线交给下方区块自己表达，同一处关系不再画两条线。
+  // 今日摘要现在是一张独立卡片：四边由卡片边界收口，不再借用相邻区块的线。
   expect(borders.focusTop).toBe('1px');
-  expect(borders.focusBottom).toBe('0px');
+  expect(borders.focusBottom).toBe('1px');
   // 区块之间改由留白分层；标题下的列表顶线仍在，是这段关系里唯一的一条线。
   expect(borders.sectionTop).toBe('0px');
   expect(borders.listTop).toBe('1px');
@@ -83,7 +85,7 @@ test('设置页按数据优先级排列，初始不显示数据状态且分类�
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
   await expect.poll(() => dashboard.locator('#view-root > .view-section > .section-heading h2').allTextContents())
-    .toEqual(['外观', '数据管理', '分类', '标签', '键盘快捷键']);
+    .toEqual(['外观', '提醒', '数据管理', '分类', '标签', '键盘快捷键']);
   await expect(dashboard.locator('#data-state .data-state')).toHaveCount(0);
   await expect(dashboard.locator('.category-list .empty-state__title')).toHaveText('还没有分类');
   await expect(dashboard.locator('.category-list .empty-state__text')).toHaveText('创建后可在任务编辑器中分配。');
@@ -98,14 +100,14 @@ test('设置页用分区面板组织，危险动作独立成最下方的危险�
   await dashboard.setViewportSize({ width: 1280, height: 1000 });
   await dashboard.getByRole('button', { name: '设置', exact: true }).click();
 
-  // 五块分区面板，顺序与信息优先级一致（规范 §4.13）。
-  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(5);
+  // 六块分区面板，顺序与信息优先级一致（规范 §4.13）。
+  await expect(dashboard.locator('#view-root > .view-section--panel')).toHaveCount(6);
 
   // 危险动作不在数据管理区的动作排里，而是单独成块并排在页面最后。
   await expect(dashboard.locator('#data-management .button-danger')).toHaveCount(0);
   const sections = dashboard.locator('#view-root > .view-section');
-  await expect(sections).toHaveCount(6);
-  await expect(sections.nth(5)).toHaveClass(/view-section--danger/);
+  await expect(sections).toHaveCount(7);
+  await expect(sections.nth(6)).toHaveClass(/view-section--danger/);
   await expect(dashboard.locator('.danger-zone #clear-all-data')).toBeVisible();
 
   // 危险区域用珊瑚色边界圈出，与普通面板的 --line 边界不同色。

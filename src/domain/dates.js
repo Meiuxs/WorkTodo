@@ -38,6 +38,16 @@ export function isOverdueTask(task, today) {
     && task.scheduledDate < today;
 }
 
+/* 今天已过截止时间：任务仍属于今天，所以不搬进"逾期"区，
+   只在今天列表里换一种状态表达并优先成为"下一步"。 */
+export function isDueTimePassed(task, today, now = new Date()) {
+  if (task.trashedAt !== null || ['completed', 'cancelled'].includes(task.lifecycle)) return false;
+  if (task.scheduledDate !== today || task.dueTime === null) return false;
+  if (toLocalDate(now) !== today) return false;
+  const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  return time >= task.dueTime;
+}
+
 export function assertLocalDate(value, fieldName = '日期') {
   if (typeof value !== 'string' || !DATE_PATTERN.test(value)) {
     throw new ValidationError(`${fieldName} 必须是 YYYY-MM-DD`);

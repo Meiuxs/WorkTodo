@@ -3,6 +3,8 @@ import { RecurringTemplateRepository } from '../data/recurring-template-reposito
 import { TagRepository } from '../data/tag-repository.js';
 import { SettingsRepository } from '../data/settings-repository.js';
 import { ResourceRepository } from '../data/resource-repository.js';
+import { SnapshotRepository } from '../data/snapshot-repository.js';
+import { SnapshotService } from '../services/snapshot-service.js';
 import { TaskService } from '../services/task-service.js';
 import { TagService } from '../services/tag-service.js';
 import { SubtaskService } from '../services/subtask-service.js';
@@ -35,6 +37,12 @@ const backupService = new BackupService(repository, {
   resourceRepository,
   appVersion: chrome.runtime.getManifest().version,
 });
+const snapshotService = new SnapshotService({
+  backupService,
+  repository: new SnapshotRepository(),
+  generateId,
+  appVersion: chrome.runtime.getManifest().version,
+});
 
 mountDashboard({
   services: {
@@ -47,6 +55,7 @@ mountDashboard({
     resourceService: new ResourceService(resourceRepository),
     settingsRepository,
     backupService,
+    snapshotService,
     csvService: new CsvExportService(),
     tagService: new TagService(new TagRepository()),
   },
@@ -59,8 +68,10 @@ mountDashboard({
       badges: true,
       resources: true,
       welcome: true,
+      reminders: true,
+      snapshots: true,
       views: ['today', 'tomorrow', 'week', 'month', 'inbox', 'resources', 'all', 'completed', 'trash', 'history', 'settings'],
-      settingsSections: ['appearance', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
+      settingsSections: ['appearance', 'reminders', 'data', 'categories', 'tags', 'shortcuts', 'danger'],
     },
   },
 });

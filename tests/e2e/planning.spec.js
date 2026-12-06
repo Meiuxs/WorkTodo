@@ -219,6 +219,24 @@ test('月历月份标题两侧紧邻翻页按钮', async ({ extension }) => {
   expect(structure.nextLabel).toBe('下个月');
 });
 
+test('翻到其他月份后可以一键回到今天', async ({ extension }) => {
+  const page = await openDashboard(extension);
+  await page.getByRole('button', { name: '月历', exact: true }).click();
+  const label = page.locator('[data-month-label]');
+  const currentMonth = await label.textContent();
+  const backToToday = page.getByRole('button', { name: '回到今天', exact: true });
+  // 已经在当前月时不出现多余的返回入口。
+  await expect(backToToday).toHaveCount(0);
+
+  await page.getByRole('button', { name: '下个月', exact: true }).click();
+  await expect(label).not.toHaveText(currentMonth);
+  await expect(backToToday).toBeVisible();
+
+  await backToToday.click();
+  await expect(label).toHaveText(currentMonth);
+  await expect(backToToday).toHaveCount(0);
+});
+
 test('月历用层级与整格反馈区分当前月、跨月日期和当前操作位置', async ({ extension }) => {
   const page = await openDashboard(extension);
   const focusDate = await page.evaluate(() => {

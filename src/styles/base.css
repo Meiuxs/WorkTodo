@@ -34,7 +34,10 @@ textarea {
   line-height: var(--lh-control);
 }
 
-input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+/* 用 :where() 把特异性压到最低（0,0,1）：组件里只要写 `.popup__input-row input`
+   就能覆盖这套基础外观。否则 3 个 :not() 叠出的 0,3,1 会压过组件样式，
+   命令条里的输入框会顶着基础层的白底和边框，看起来像嵌了一个小方块。 */
+input:where(:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
 select,
 textarea {
   width: 100%;
@@ -117,7 +120,8 @@ a {
   border: 0;
 }
 
-/* 页面级空状态：工作台与弹窗共用同一结构（标题 + 说明 + 可选主入口）。 */
+/* 页面级空状态：工作台与弹窗共用同一结构（标题 + 说明 + 可选主入口）。
+   收尾下边线是全产品统一的段落终点标记，各页面必须一致，不在任何单页关掉。 */
 .empty-state {
   border-bottom: 1px solid var(--line);
   padding: var(--sp-6) 0 var(--sp-8);
@@ -135,16 +139,42 @@ a {
 .empty-state__action { margin-top: var(--sp-5); }
 
 /* 带插画锚点的页面级空状态：居中排版，插画在上、文字与主入口在下。
-   未加 --art 的空状态保持原来的左对齐，不影响行内/弹窗空状态。 */
-.empty-state--art { text-align: center; }
-.empty-state__art {
-  display: block;
+   插画背后垫一枚薄荷色圆形徽章，让"空"看起来是一块被安放好的留白，
+   而不是内容没有加载出来。未加 --art 的空状态保持原来的左对齐。 */
+.empty-state--art {
+  position: relative;
+  padding: var(--sp-8) var(--sp-4) var(--sp-9);
+  text-align: center;
+}
+.empty-state--art::before {
+  content: '';
+  position: absolute;
+  z-index: 0;
+  /* 圆徽章只包住插画：底边必须停在标题上方，否则圆弧会横穿标题的基线，
+     读起来像一条删除线。 */
+  top: calc(var(--sp-8) - var(--sp-3));
+  left: 50%;
   width: 120px;
+  height: 120px;
+  transform: translateX(-50%);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--canvas);
+}
+/* 徽章是底层装饰：文字与插画必须压在它上面，否则标题会被圆形盖住。 */
+.empty-state--art > * { position: relative; z-index: 1; }
+.empty-state__art {
+  position: relative;
+  display: block;
+  width: 104px;
   height: auto;
-  margin: 0 auto var(--sp-5);
+  margin: 0 auto var(--sp-6);
   color: var(--art-line);
 }
+.empty-state--art .empty-state__title { font-size: var(--fs-h3); }
+.empty-state--art .empty-state__text { max-width: 36rem; margin-inline: auto; }
 .empty-state--celebrate { padding-top: var(--sp-8); }
+.empty-state--celebrate::before { border-color: var(--teal); background: var(--teal-soft); }
 .empty-state--celebrate .empty-state__art { color: var(--teal); }
 .empty-state--celebrate .empty-state__title { color: var(--teal); }
 

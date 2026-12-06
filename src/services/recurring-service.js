@@ -2,9 +2,11 @@ import {
   createRecurringTemplate,
   createOccurrenceKey,
   nextOccurrenceDate,
+  validateRecurringTemplate,
 } from '../domain/recurring-template.js';
 import { createTask } from '../domain/task.js';
 import { createTaskEvent } from '../domain/task-event.js';
+import { ValidationError } from '../domain/errors.js';
 
 export class RecurringService {
   #taskService;
@@ -54,6 +56,35 @@ export class RecurringService {
 
   async getTemplate(id) {
     return this.#templateRepository.get(id);
+  }
+
+  async #template(id) {
+    const template = await this.#templateRepository.get(id);
+    if (template === undefined) throw new ValidationError(`重复规则 ${id} 不存在`);
+    return template;
+  }
+
+  /* 修改规则从当前这一条之后生效：已生成的实例保留自己的标题与时间，
+     模板只负责下一次 createTemplate 的默认值，避免回写历史任务。 */
+  async updateTemplate(id, recurrence) {
+    const template = await this.#template(id);
+    const next = {
+      ...template,
+      active: true,
+      recurrence: { interval: 1, ...(recurrence ?? {}) },
+      updatedAt: this.#now(),
+    };
+    validateRecurringTemplate(next);
+    return this.#templateRepository.update(next);
+  }
+
+  /* 停止重复是软停用：模板保留，当前任务与历史实例都不变；
+     之后在编辑器里重新勾选即可恢复，不需要重新创建。 */
+  async stopTemplate(id) {
+    const template = await this.#template(id);
+    const next = { ...template, active: false, updatedAt: this.#now() };
+    validateRecurringTemplate(next);
+    return this.#templateRepository.update(next);
   }
 
   async generateNext(templateId, currentDate, { returnMeta = false } = {}) {

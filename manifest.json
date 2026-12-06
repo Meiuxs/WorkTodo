@@ -2,7 +2,8 @@
   "manifest_version": 3,
   "name": "WorkTodo",
   "version": "1.11.0",
-  "permissions": ["storage"],
+  "permissions": ["storage", "alarms", "notifications"],
+  "icons": { "128": "src/assets/icon128.png" },
   "action": { "default_popup": "src/popup/popup.html" },
   "background": { "service_worker": "src/background/service-worker.js", "type": "module" },
   "content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'" }
