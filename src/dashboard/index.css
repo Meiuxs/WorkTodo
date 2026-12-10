@@ -969,12 +969,12 @@
   height: var(--control-h-lg);
   border: 0;
   border-radius: var(--r-sm);
-  background: transparent;
+  background-color: transparent;
   color: var(--muted);
-  padding: 0 var(--sp-2);
+  padding: 0 24px 0 var(--sp-2);
   font-size: var(--fs-ui);
 }
-.quick-add__fields select:hover { background: var(--hover-tint); color: var(--ink); }
+.quick-add__fields select:hover { background-color: var(--hover-tint); color: var(--ink); }
 .quick-add__fields .quick-add__custom-field { display: flex; flex: 0 1 148px; min-width: 148px; flex-direction: column; gap: var(--sp-2); }
 .quick-add__fields .quick-add__custom { width: 100%; }
 .quick-add__fields .button-primary { flex: 0 0 auto; min-width: 76px; min-height: var(--control-h-lg); padding-inline: var(--sp-6); }
