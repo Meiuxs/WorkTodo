@@ -13,6 +13,16 @@ function metadata(resource) {
   return copy;
 }
 
+function groupTaskIds(relations) {
+  const grouped = new Map();
+  for (const relation of relations) {
+    const list = grouped.get(relation.resourceId) ?? [];
+    list.push(relation.taskId);
+    grouped.set(relation.resourceId, list);
+  }
+  return grouped;
+}
+
 function insertResource(connection, resource) {
   try {
     connection.db.prepare('INSERT INTO resources (id, type, updatedAt, storageMode, data) VALUES (?, ?, ?, ?, ?)')
@@ -96,19 +106,26 @@ export class SqliteResourceRepository {
     });
   }
 
-  async list({ type = null, text = null, unattachedOnly = false } = {}) {
+  async list({ type = null, text = null, unattachedOnly = false, attachedOnly = false, includeTaskIds = false } = {}) {
     const rows = this.#connection.db.prepare('SELECT data FROM resources').all().map((row) => this.#fromRow(row));
-    const attached = new Set(
-      this.#connection.db.prepare('SELECT resourceId FROM task_resources').all().map((row) => row.resourceId),
-    );
+    const relations = this.#connection.db
+      .prepare('SELECT taskId, resourceId FROM task_resources ORDER BY position ASC, taskId ASC')
+      .all();
+    const attached = new Set(relations.map((relation) => relation.resourceId));
+    const taskIdsByResource = includeTaskIds ? groupTaskIds(relations) : null;
     const normalized = typeof text === 'string' ? text.trim().toLowerCase() : '';
     return rows
       .filter((resource) => type === null || resource.type === type)
       .filter((resource) => !unattachedOnly || !attached.has(resource.id))
+      .filter((resource) => !attachedOnly || attached.has(resource.id))
       .filter((resource) => normalized.length === 0 || [resource.title, resource.note, resource.url, resource.fileName, resource.content]
         .filter(Boolean).some((value) => value.toLowerCase().includes(normalized)))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id))
-      .map(clone);
+      .map((resource) => {
+        const copy = clone(resource);
+        if (taskIdsByResource !== null) copy.taskIds = taskIdsByResource.get(resource.id) ?? [];
+        return copy;
+      });
   }
 
   async attachTask(taskId, resourceId) {

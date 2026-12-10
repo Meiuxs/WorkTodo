@@ -514,7 +514,7 @@ export function mountDashboard({ services, runtime }) {
     onCopy: (taskId, changes) => controller.handleTaskAction('copy', taskId, undefined, changes),
     onReload: (taskId) => taskService.getTask(taskId),
     resourceService,
-    openResourcePicker: (taskId, source) => resourcePicker.openForTask(taskId, source),
+    openResourcePicker: (taskId, source, options) => resourcePicker.openForTask(taskId, source, options),
     onClose: () => controller.refresh(),
     onSaved: () => {
       if (!editorFromQuickAdd) return;

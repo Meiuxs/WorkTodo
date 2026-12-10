@@ -22,10 +22,12 @@ if (JSON.stringify(manifest.permissions ?? []) !== JSON.stringify(['storage', 'a
   throw new Error('Manifest permissions must remain the explicit storage/alarms/notifications allowlist.');
 }
 if (manifest.host_permissions?.length) throw new Error('Manifest must not declare required host permissions.');
-const allowedOptionalHosts = ['https://*/*', 'http://localhost/*', 'http://127.0.0.1/*'];
+/* 内网私有模型常用纯 HTTP 地址（例如 http://10.0.0.8:8000），因此可选主机权限
+   覆盖 http/https 全量，但仍只在用户保存或测试配置时按具体来源申请。 */
+const allowedOptionalHosts = ['https://*/*', 'http://*/*'];
 const optionalHosts = manifest.optional_host_permissions ?? [];
 if (JSON.stringify(optionalHosts) !== JSON.stringify(allowedOptionalHosts)) {
-  throw new Error('Manifest optional_host_permissions must stay limited to https, localhost and 127.0.0.1.');
+  throw new Error('Manifest optional_host_permissions must stay limited to https and http origins.');
 }
 const csp = manifest.content_security_policy?.extension_pages ?? '';
 if (csp !== "script-src 'self'; object-src 'self'") {

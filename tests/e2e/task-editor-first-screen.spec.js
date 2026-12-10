@@ -17,6 +17,27 @@ async function createList(dashboard, name) {
   await expect(dashboard.locator('#page-title')).toHaveText('今日工作');
 }
 
+test('已有任务显示状态与创建时间，完成后显示完成时间', async ({ extension }) => {
+  const dashboard = await openDashboard(extension);
+  await createTodayTask(dashboard, '元信息任务');
+  await dashboard.getByRole('button', { name: '元信息任务', exact: true }).click();
+
+  const editor = dashboard.locator('#task-editor');
+  const meta = editor.locator('[data-editor-meta]');
+  await expect(meta).toBeVisible();
+  await expect(meta).toContainText('待办');
+  await expect(meta).toContainText('创建于');
+  await dashboard.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+
+  await dashboard.getByRole('checkbox', { name: /^完成任务：元信息任务/ }).click();
+  await dashboard.getByRole('button', { name: '已完成', exact: true }).click();
+  await dashboard.getByRole('button', { name: '元信息任务', exact: true }).click();
+  await expect(meta).toBeVisible();
+  await expect(meta).toContainText('已完成');
+  await expect(meta).toContainText('完成于');
+});
+
 test('新建任务先显示基本信息和整理入口，低频字段默认收起', async ({ extension }) => {
   const dashboard = await openDashboard(extension);
   await dashboard.getByLabel('记录一个新事项').fill('首屏任务');
@@ -24,6 +45,7 @@ test('新建任务先显示基本信息和整理入口，低频字段默认收�
 
   const editor = dashboard.locator('#task-editor');
   await expect(editor.getByLabel('任务名称')).toHaveValue('首屏任务');
+  await expect(editor.locator('[data-editor-meta]')).toBeHidden();
   await expect(editor.getByLabel('计划日期')).toBeVisible();
   await expect(editor.getByLabel('优先级')).toBeVisible();
 

@@ -8,7 +8,12 @@ async function startStubAi() {
     let body = '';
     req.on('data', (chunk) => { body += chunk; });
     req.on('end', () => {
-      calls.push({ url: req.url, headers: req.headers, body });
+      calls.push({ method: req.method, url: req.url, headers: req.headers, body });
+      if (req.method === 'GET' && req.url.includes('/models')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'stub-model' }, { id: 'stub-model-2' }] }));
+        return;
+      }
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({
         model: 'stub-model',
@@ -43,7 +48,7 @@ test('Web 端 AI 设置由服务器保存密钥并经代理生成总结', async 
     await page.locator('[data-ai-enabled]').check();
     await page.getByRole('button', { name: '保存配置', exact: true }).click();
     await expect(page.locator('[data-ai-message]')).toContainText('已保存');
-    await expect(page.locator('[data-ai-state]')).toHaveText('已启用');
+    await expect(page.locator('[data-ai-state]')).toHaveText('已启用 · OpenAI 兼容');
 
     // 刷新后只显示“已保存”，输入框不回填明文 Key。
     await page.reload();
@@ -73,6 +78,45 @@ test('Web 端 AI 设置由服务器保存密钥并经代理生成总结', async 
     expect(request.model).toBe('stub-model');
     expect(JSON.stringify(request.messages)).toContain('Web AI 联调任务');
     expect(await page.content()).not.toContain('testkey123');
+  } finally {
+    await stub.close();
+  }
+});
+
+test('内网 AI 设置支持预设、多种鉴权方式与模型发现', async ({ page, webApp }) => {
+  const stub = await startStubAi();
+  try {
+    await page.goto(`${webApp.url}dashboard/#/settings`);
+    await expect(page.locator('#ai-heading')).toBeVisible();
+
+    // 预设同时填写协议、地址、模型和鉴权默认值。
+    await page.locator('[data-ai-preset]').selectOption('anthropic');
+    await expect(page.locator('[data-ai-protocol]')).toHaveValue('anthropic');
+    await expect(page.locator('[data-ai-base-url]')).toHaveValue('https://api.anthropic.com/v1');
+    await expect(page.locator('[data-ai-model]')).toHaveValue('claude-sonnet-5-5');
+    await expect(page.locator('[data-ai-auth-mode]')).toHaveValue('header');
+    await expect(page.locator('[data-ai-auth-header]')).toHaveValue('x-api-key');
+
+    // 不同鉴权方式显示对应字段；不鉴权时隐藏请求头与值前缀。
+    await page.locator('[data-ai-auth-mode]').selectOption('none');
+    await expect(page.locator('[data-ai-auth-name-field]')).toBeHidden();
+    await expect(page.locator('[data-ai-auth-prefix-field]')).toBeHidden();
+    await page.locator('[data-ai-auth-mode]').selectOption('bearer');
+    await expect(page.locator('[data-ai-auth-header]')).toHaveValue('Authorization');
+    await expect(page.locator('[data-ai-auth-prefix]')).toHaveValue('Bearer ');
+
+    // 指向本机内网模型后获取模型列表，并自动填入第一个模型。
+    await page.locator('[data-ai-protocol]').selectOption('openai');
+    await page.locator('[data-ai-base-url]').fill(`http://127.0.0.1:${stub.port}/v1`);
+    await page.locator('[data-ai-model]').fill('');
+    await page.getByRole('button', { name: '获取模型列表', exact: true }).click();
+    await expect(page.locator('[data-ai-message]')).toContainText('已获取 2 个模型');
+    await expect(page.locator('[data-ai-model]')).toHaveValue('stub-model');
+    await expect(page.locator('datalist#ai-model-options option')).toHaveCount(2);
+
+    expect(stub.calls).toHaveLength(1);
+    expect(stub.calls[0].method).toBe('GET');
+    expect(stub.calls[0].url).toBe('/v1/models');
   } finally {
     await stub.close();
   }

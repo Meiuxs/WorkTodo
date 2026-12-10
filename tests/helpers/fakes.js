@@ -41,6 +41,18 @@ function compareById(left, right) {
   return compareText(left.id, right.id);
 }
 
+function groupTaskIds(relations) {
+  const grouped = new Map();
+  for (const relation of [...relations].sort((left, right) => (
+    left.position - right.position || compareText(left.taskId, right.taskId)
+  ))) {
+    const list = grouped.get(relation.resourceId) ?? [];
+    list.push(relation.taskId);
+    grouped.set(relation.resourceId, list);
+  }
+  return grouped;
+}
+
 function compareByIndex(key) {
   return (left, right) => compareText(left[key], right[key]) || compareById(left, right);
 }
@@ -628,17 +640,24 @@ export class InMemoryResourceRepository {
     return clone(resourceToSave);
   }
 
-  async list({ type = null, text = null, unattachedOnly = false } = {}) {
-    const attached = new Set([...this.#relations.values()].map((item) => item.resourceId));
+  async list({ type = null, text = null, unattachedOnly = false, attachedOnly = false, includeTaskIds = false } = {}) {
+    const relations = [...this.#relations.values()];
+    const attached = new Set(relations.map((item) => item.resourceId));
+    const taskIdsByResource = includeTaskIds ? groupTaskIds(relations) : null;
     const normalized = typeof text === 'string' ? text.trim().toLowerCase() : '';
     return [...this.#resources.values()]
       .filter((resource) => type === null || resource.type === type)
       .filter((resource) => !unattachedOnly || !attached.has(resource.id))
+      .filter((resource) => !attachedOnly || attached.has(resource.id))
       .filter((resource) => normalized.length === 0 || [
         resource.title, resource.note, resource.url, resource.fileName, resource.content,
       ].filter(Boolean).some((value) => value.toLowerCase().includes(normalized)))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || compareById(left, right))
-      .map((resource) => clone(this.#metadata(resource)));
+      .map((resource) => {
+        const copy = clone(this.#metadata(resource));
+        if (taskIdsByResource !== null) copy.taskIds = taskIdsByResource.get(resource.id) ?? [];
+        return copy;
+      });
   }
 
   async attachTask(taskId, resourceId) {

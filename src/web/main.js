@@ -43,6 +43,25 @@ async function requestServerAi(messages, signal) {
   return { text: body.result?.text ?? '', model: body.result?.model };
 }
 
+async function requestServerAiModels(signal) {
+  const config = await loadConfig();
+  const response = await fetch(`${location.origin}/api/v1/ai/models`, {
+    method: 'POST',
+    headers: { 'X-WorkTodo-Token': config.token },
+    signal,
+  });
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error('AI 代理返回了无法解析的响应。');
+  }
+  if (response.ok !== true || body?.ok !== true) {
+    throw new Error(body?.error?.message || `AI 代理返回错误（HTTP ${response.status}）。`);
+  }
+  return body.result?.models ?? [];
+}
+
 async function main() {
   const config = await loadConfig();
   const repositories = createHttpRepositories({
@@ -73,6 +92,7 @@ async function main() {
       aiSummaryService: new AiSummaryService({
         getConfig: async () => (await repositories.settings.getSettings() ?? {}).aiSummary,
         transport: ({ messages, signal }) => requestServerAi(messages, signal),
+        modelsTransport: ({ signal }) => requestServerAiModels(signal),
       }),
       tagService: new TagService(repositories.tags),
       resourceService: new ResourceService(repositories.resources),

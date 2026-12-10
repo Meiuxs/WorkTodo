@@ -126,4 +126,39 @@ export function registerRepositoryContract({ label, createRepositories }) {
       [taskB.id]: 1,
     });
   }));
+
+  test(`${label}：资料列表按关联筛选并可附带任务编号`, () => withRepositories(createRepositories, async ({ tasks, resources }) => {
+    const makeTask = (id) => createTask({ title: id }, NOW, id);
+    const createEvent = (task) => ({
+      id: `e-${task.id}`, taskId: task.id, type: 'CREATE', occurredAt: NOW, detail: null,
+    });
+    const urlResource = (id) => ({
+      id, type: 'url', title: id, note: '', url: 'https://example.com/', fileName: null,
+      mimeType: null, size: null, content: null, storageMode: null, revision: 0,
+      createdAt: NOW, updatedAt: NOW, blob: null, copyIncluded: null,
+    });
+    const taskA = makeTask('filter-a');
+    const taskB = makeTask('filter-b');
+    for (const task of [taskA, taskB]) await tasks.create(task, createEvent(task));
+    const first = await resources.create(urlResource('filter-r1'));
+    const second = await resources.create(urlResource('filter-r2'));
+    const third = await resources.create(urlResource('filter-r3'));
+    await resources.attachTask(taskA.id, first.id);
+    await resources.attachTask(taskB.id, first.id);
+    await resources.attachTask(taskB.id, second.id);
+
+    const attached = await resources.list({ attachedOnly: true, includeTaskIds: true });
+    assert.deepEqual(attached.map((item) => item.id).sort(), [first.id, second.id]);
+    const byId = new Map(attached.map((item) => [item.id, item]));
+    assert.deepEqual(byId.get(first.id).taskIds, [taskA.id, taskB.id]);
+    assert.deepEqual(byId.get(second.id).taskIds, [taskB.id]);
+
+    const unattached = await resources.list({ unattachedOnly: true, includeTaskIds: true });
+    assert.deepEqual(unattached.map((item) => item.id), [third.id]);
+    assert.deepEqual(unattached[0].taskIds, []);
+
+    // 不请求 taskIds 时保持原有返回结构，避免调用方误以为字段一定存在。
+    const plain = await resources.list();
+    assert.equal(Object.hasOwn(plain[0], 'taskIds'), false);
+  }));
 }

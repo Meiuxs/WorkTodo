@@ -1,7 +1,9 @@
 import {
+  AI_PROTOCOL_LABELS,
   AiError,
   DEFAULT_AI_SYSTEM_PROMPT,
   isAiConfigured,
+  listAiModels,
   normalizeAiConfig,
   requestAiCompletion,
 } from './ai-provider.js';
@@ -81,11 +83,18 @@ export function buildSummaryMessages({
 export class AiSummaryService {
   #getConfig;
   #transport;
+  #modelsTransport;
   #fetchImpl;
 
-  constructor({ getConfig = async () => undefined, transport = null, fetchImpl = null } = {}) {
+  constructor({
+    getConfig = async () => undefined,
+    transport = null,
+    modelsTransport = null,
+    fetchImpl = null,
+  } = {}) {
     this.#getConfig = getConfig;
     this.#transport = transport;
+    this.#modelsTransport = modelsTransport;
     this.#fetchImpl = fetchImpl;
   }
 
@@ -98,9 +107,17 @@ export class AiSummaryService {
         enabled: config.enabled,
         model: config.model,
         protocol: config.protocol,
+        protocolLabel: AI_PROTOCOL_LABELS[config.protocol] ?? AI_PROTOCOL_LABELS.openai,
       };
     } catch {
-      return { available: true, configured: false, enabled: false, model: '', protocol: 'openai' };
+      return {
+        available: true,
+        configured: false,
+        enabled: false,
+        model: '',
+        protocol: 'openai',
+        protocolLabel: AI_PROTOCOL_LABELS.openai,
+      };
     }
   }
 
@@ -129,8 +146,27 @@ export class AiSummaryService {
       text,
       model: result.model ?? config.model,
       protocol: config.protocol,
+      protocolLabel: AI_PROTOCOL_LABELS[config.protocol] ?? AI_PROTOCOL_LABELS.openai,
       generatedAt: new Date().toISOString(),
     };
+  }
+
+  /* 模型列表是配置辅助能力，不要求保存或启用。
+     扩展直接请求目标服务；Web 端由服务器代理，避免浏览器拿不到明文 Key。 */
+  async listModels({ config = null, signal = null } = {}) {
+    if (typeof this.#modelsTransport === 'function') {
+      const models = await this.#modelsTransport({ signal });
+      return Array.isArray(models) ? models : [];
+    }
+    const resolved = normalizeAiConfig(config ?? await this.#getConfig());
+    if (resolved.baseUrl.length === 0) {
+      throw new AiError('请先填写接口地址。');
+    }
+    return listAiModels({
+      config: resolved,
+      signal,
+      ...(this.#fetchImpl === null ? {} : { fetchImpl: this.#fetchImpl }),
+    });
   }
 
   async test({ config = null, signal = null } = {}) {

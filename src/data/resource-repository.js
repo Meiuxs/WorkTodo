@@ -35,6 +35,20 @@ function metadata(resource) {
   return copy;
 }
 
+/* 资料页要显示每条资料关联的任务：按资源汇总并按关联顺序排列，
+   与 listTaskIds 的顺序保持一致。 */
+function groupTaskIds(relations) {
+  const grouped = new Map();
+  for (const relation of [...relations].sort((left, right) => (
+    left.position - right.position || left.taskId.localeCompare(right.taskId)
+  ))) {
+    const list = grouped.get(relation.resourceId) ?? [];
+    list.push(relation.taskId);
+    grouped.set(relation.resourceId, list);
+  }
+  return grouped;
+}
+
 export class ResourceRepository {
   #database;
 
@@ -92,17 +106,19 @@ export class ResourceRepository {
     return clone(resourceToSave);
   }
 
-  async list({ type = null, text = null, unattachedOnly = false } = {}) {
+  async list({ type = null, text = null, unattachedOnly = false, attachedOnly = false, includeTaskIds = false } = {}) {
     const database = await this.#getDatabase();
     const transaction = database.transaction(['resources', 'taskResources'], 'readonly');
     const resources = await requestResult(transaction.objectStore('resources').getAll());
     const relations = await requestResult(transaction.objectStore('taskResources').getAll());
     await transactionResult(transaction);
     const attached = new Set(relations.map((relation) => relation.resourceId));
+    const taskIdsByResource = includeTaskIds ? groupTaskIds(relations) : null;
     const normalizedText = typeof text === 'string' ? text.trim().toLowerCase() : '';
     return resources
       .filter((resource) => type === null || resource.type === type)
       .filter((resource) => !unattachedOnly || !attached.has(resource.id))
+      .filter((resource) => !attachedOnly || attached.has(resource.id))
       .filter((resource) => {
         if (normalizedText.length === 0) return true;
         return [resource.title, resource.note, resource.url, resource.fileName, resource.content]
@@ -110,7 +126,11 @@ export class ResourceRepository {
           .some((value) => value.toLowerCase().includes(normalizedText));
       })
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
-      .map(clone);
+      .map((resource) => {
+        const copy = clone(resource);
+        if (taskIdsByResource !== null) copy.taskIds = taskIdsByResource.get(resource.id) ?? [];
+        return copy;
+      });
   }
 
   async attachTask(taskId, resourceId) {

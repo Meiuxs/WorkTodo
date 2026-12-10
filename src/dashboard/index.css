@@ -1541,6 +1541,8 @@ input::placeholder { color: var(--muted); }
 .ai-settings__form { display: grid; gap: var(--sp-4); margin-top: var(--sp-5); }
 .ai-settings__form .field { margin: 0; }
 .ai-settings__key-actions { margin-top: calc(var(--sp-4) * -1 + var(--sp-1)); }
+.ai-settings__model-action { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); }
+.ai-settings__model-action .field-hint { margin: 0; }
 .ai-settings__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3); }
 .ai-settings__message { min-height: 1.5em; color: var(--muted); font-size: var(--fs-ui); }
 .ai-settings__message[data-tone="error"] { color: var(--coral); }
@@ -1554,9 +1556,18 @@ input::placeholder { color: var(--muted); }
 .ai-settings__help code { border-radius: var(--r-sm); background: var(--surface); padding: 0 var(--sp-1); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--fs-micro); }
 
 .editor-resource-list { display: flex; flex-direction: column; gap: var(--sp-2); }
+.editor-resource-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-4); }
+.editor-resource-row, .resource-existing-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-align: left; }
+.editor-resource-row span { display: grid; gap: var(--sp-1); min-width: 0; }
+.editor-resource-row small { color: var(--muted); }
+.editor-resource-row button { flex: 0 0 auto; }
+.editor-resource-row__source { display: -webkit-box; color: var(--muted); font-size: var(--fs-caption); line-height: var(--lh-body); overflow-wrap: anywhere; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.editor-resource-row__actions { display: flex; flex: 0 0 auto; align-items: center; gap: var(--sp-2); }
+.editor-resource-row__open { color: var(--teal); font-size: var(--fs-caption); }
+.editor-resource-row__open:hover { color: var(--teal); text-decoration: underline; }
+.editor-meta { margin: var(--sp-2) 0 0; color: var(--muted); font-size: var(--fs-caption); }
 /* 资料的主操作跟在列表或空提示之后，左边界和"说明在前、动作在后"的顺序都与其他次级区一致。
    放在标题行里右对齐时，说明文字被压到动作下面，整区只剩一条右对齐的按钮。 */
-.editor-resources [data-resource-add] { margin-top: var(--sp-4); }
 .editor-resource-row, .resource-existing-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); padding: var(--sp-3); border: 1px solid var(--line); background: var(--surface); color: var(--ink); text-align: left; }
 .editor-resource-row span { display: grid; gap: var(--sp-1); min-width: 0; }
 .editor-resource-row small { color: var(--muted); }
@@ -1601,6 +1612,31 @@ input::placeholder { color: var(--muted); }
 }
 .resource-card__source:hover { background: transparent; color: var(--teal); text-decoration: underline; }
 .resource-card__note { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* 关联任务是资料卡的上下文，不是操作区：用轻量标签显示，点击才打开任务抽屉。 */
+.resource-card__linked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); margin-top: var(--sp-2); }
+.resource-card__linked-label { color: var(--muted); font-size: var(--fs-micro); }
+.resource-card__task,
+.resource-associate__open {
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink);
+  padding: 0 var(--sp-2);
+  font: inherit;
+  font-size: var(--fs-caption);
+  line-height: var(--lh-body);
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.resource-card__task:hover,
+.resource-associate__open:hover { border-color: var(--teal); background: var(--teal-soft); color: var(--teal); }
+.resource-card__open { color: var(--teal); font-size: var(--fs-caption); }
+.resource-card__open:hover { color: var(--teal); text-decoration: underline; }
+.resource-associate__linked { margin-bottom: var(--sp-4); }
+.resource-associate__list { display: grid; gap: var(--sp-2); margin: var(--sp-2) 0 0; padding: 0; list-style: none; }
+.resource-associate__list li { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); border-top: 1px solid var(--line); padding-top: var(--sp-2); }
+.resource-associate__open { border: 0; padding: 0; }
 .resource-card__actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); color: var(--muted); font-size: var(--fs-caption); }
 /* 这里只调整空状态的排布，不再单独关掉收尾下边线：
    收集箱、回收站、今天、本周的空状态都保留 .empty-state 的那条线，资料页关掉就不一致了。 */

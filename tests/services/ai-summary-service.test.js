@@ -8,6 +8,7 @@ import {
   describeAiHttpError,
   extractAiText,
   isAiConfigured,
+  listAiModels,
   normalizeAiConfig,
   requestAiCompletion,
 } from '../../src/services/ai-provider.js';
@@ -47,12 +48,33 @@ test('AI 配置会收敛协议、地址、模型与默认提示词', () => {
     baseUrl: 'http://localhost:11434',
     model: 'qwen2.5',
     apiKey: 'secret',
+    authMode: 'none',
+    authHeader: '',
+    authPrefix: '',
+    extraHeaders: {},
+    extraBody: {},
+    timeoutMs: 45_000,
+    temperature: 0.4,
+    maxTokens: 700,
     systemPrompt: '自定义',
   });
   assert.equal(normalizeAiConfig({ protocol: 'unknown' }).protocol, 'openai');
   assert.equal(isAiConfigured(config), true);
   assert.equal(isAiConfigured({ ...config, enabled: false }), false);
   assert.equal(isAiConfigured({ ...config, model: '' }), false);
+
+  // 越界值收敛到安全范围，避免一次生成过长或请求永不超时。
+  const bounded = normalizeAiConfig({
+    protocol: 'anthropic',
+    timeoutMs: 10,
+    temperature: 9,
+    maxTokens: 99_999,
+  });
+  assert.equal(bounded.timeoutMs, 5_000);
+  assert.equal(bounded.temperature, 2);
+  assert.equal(bounded.maxTokens, 8_000);
+  assert.equal(bounded.authMode, 'header');
+  assert.equal(bounded.authHeader, 'x-api-key');
 });
 
 test('OpenAI 兼容请求会补齐 chat/completions 并在有 Key 时带 Bearer 头', () => {
@@ -83,12 +105,157 @@ test('Ollama 请求使用 /api/chat 且不自动添加鉴权头', () => {
   assert.equal(JSON.parse(init.body).options.temperature, 0.4);
 });
 
-test('AI 文本解析兼容 OpenAI、Ollama 与 Anthropic 结构', () => {
+test('Anthropic 请求把 system 提到顶层并使用 x-api-key 鉴权', () => {
+  const { url, init } = buildChatRequest(
+    {
+      protocol: 'anthropic',
+      baseUrl: 'https://api.example.com/v1',
+      model: 'claude-demo',
+      apiKey: 'k-2',
+      maxTokens: 512,
+      temperature: 0.2,
+    },
+    [
+      { role: 'system', content: '只写结论' },
+      { role: 'user', content: '请总结' },
+    ],
+  );
+  assert.equal(url, 'https://api.example.com/v1/messages');
+  assert.equal(init.headers['x-api-key'], 'k-2');
+  assert.equal(init.headers['anthropic-version'], '2023-06-01');
+  assert.equal(init.headers['anthropic-dangerous-direct-browser-access'], 'true');
+  const body = JSON.parse(init.body);
+  assert.equal(body.system, '只写结论');
+  assert.deepEqual(body.messages, [{ role: 'user', content: '请总结' }]);
+  assert.equal(body.max_tokens, 512);
+  assert.equal(body.temperature, 0.2);
+  assert.equal(body.stream, false);
+});
+
+test('Gemini 请求把模型写入路径并用查询参数鉴权', () => {
+  const { url, init } = buildChatRequest(
+    {
+      protocol: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      model: 'gemini-demo',
+      apiKey: 'g-key',
+    },
+    [
+      { role: 'system', content: '系统提示' },
+      { role: 'user', content: '请总结' },
+    ],
+  );
+  assert.equal(
+    url,
+    'https://generativelanguage.googleapis.com/v1beta/models/gemini-demo:generateContent?key=g-key',
+  );
+  assert.equal(init.headers.Authorization, undefined);
+  const body = JSON.parse(init.body);
+  assert.deepEqual(body.systemInstruction, { parts: [{ text: '系统提示' }] });
+  assert.deepEqual(body.contents, [{ role: 'user', parts: [{ text: '请总结' }] }]);
+  assert.equal(body.generationConfig.maxOutputTokens, 700);
+  // 用户已经粘贴完整 Gemini 端点时不再重复拼模型。
+  const pasted = buildChatRequest(
+    {
+      protocol: 'gemini',
+      baseUrl: 'https://example.com/v1beta/models/x:generateContent',
+      model: 'ignored',
+    },
+    [],
+  );
+  assert.equal(pasted.url, 'https://example.com/v1beta/models/x:generateContent');
+});
+
+test('鉴权方式、额外请求头与额外参数按配置生效', () => {
+  const headerAuth = buildChatRequest(
+    {
+      protocol: 'openai',
+      baseUrl: 'https://gw.example.com/v1',
+      model: 'm',
+      apiKey: 'secret',
+      authMode: 'header',
+      authHeader: 'api-key',
+      authPrefix: '',
+      extraHeaders: { 'X-Org-Id': 'team-a', Authorization: 'should-be-overridden' },
+      extraBody: { top_p: 0.9, stream: true },
+    },
+    [],
+  );
+  assert.equal(headerAuth.init.headers['api-key'], 'secret');
+  assert.equal(headerAuth.init.headers['X-Org-Id'], 'team-a');
+  assert.equal(headerAuth.init.headers.Authorization, 'should-be-overridden');
+  assert.equal(JSON.parse(headerAuth.init.body).top_p, 0.9);
+  // stream 始终收紧为 false，避免总结页收到 SSE 流。
+  assert.equal(JSON.parse(headerAuth.init.body).stream, false);
+
+  const queryAuth = buildChatRequest(
+    {
+      protocol: 'openai',
+      baseUrl: 'https://gw.example.com/v1',
+      model: 'm',
+      apiKey: 'secret',
+      authMode: 'query',
+      authHeader: 'token',
+    },
+    [],
+  );
+  assert.match(queryAuth.url, /\?token=secret$/);
+
+  const noAuth = buildChatRequest(
+    {
+      protocol: 'openai',
+      baseUrl: 'https://gw.example.com/v1',
+      model: 'm',
+      apiKey: 'secret',
+      authMode: 'none',
+    },
+    [],
+  );
+  assert.equal(noAuth.init.headers.Authorization, undefined);
+  assert.doesNotMatch(noAuth.url, /secret/);
+});
+
+test('模型发现兼容 OpenAI、Ollama 与 Gemini 的返回结构', async () => {
+  const openai = await listAiModels({
+    config: { protocol: 'openai', baseUrl: 'https://api.example.com/v1' },
+    fetchImpl: async (url) => {
+      assert.equal(url, 'https://api.example.com/v1/models');
+      return response({ data: [{ id: 'a' }, { id: 'b' }, { id: 'a' }] });
+    },
+  });
+  assert.deepEqual(openai, ['a', 'b']);
+
+  const ollama = await listAiModels({
+    config: { protocol: 'ollama', baseUrl: 'http://localhost:11434' },
+    fetchImpl: async (url) => {
+      assert.equal(url, 'http://localhost:11434/api/tags');
+      return response({ models: [{ name: 'qwen2.5' }, { name: 'llama3.1' }] });
+    },
+  });
+  assert.deepEqual(ollama, ['qwen2.5', 'llama3.1']);
+
+  const gemini = await listAiModels({
+    config: {
+      protocol: 'gemini',
+      baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+      apiKey: 'gk',
+    },
+    fetchImpl: async (url) => {
+      assert.match(url, /\/v1beta\/models\?key=gk$/);
+      return response({ models: [{ name: 'models/gemini-demo' }] });
+    },
+  });
+  assert.deepEqual(gemini, ['gemini-demo']);
+});
+
+test('AI 文本解析兼容 OpenAI、Ollama、Anthropic、Gemini 与 Responses 结构', () => {
   assert.equal(extractAiText({ choices: [{ message: { content: ' A ' } }] }), 'A');
   assert.equal(extractAiText({ choices: [{ text: 'B' }] }), 'B');
   assert.equal(extractAiText({ message: { content: 'C' } }), 'C');
   assert.equal(extractAiText({ response: 'D' }), 'D');
   assert.equal(extractAiText({ content: [{ text: 'E' }] }), 'E');
+  assert.equal(extractAiText({ candidates: [{ content: { parts: [{ text: 'G' }] } }] }), 'G');
+  assert.equal(extractAiText({ output: [{ content: [{ type: 'output_text', text: 'H' }] }] }), 'H');
   assert.equal(extractAiText({ output_text: 'F' }), 'F');
   assert.equal(extractAiText({}), '');
 });
@@ -223,4 +390,16 @@ test('测试连接使用最短提示并返回服务文本', async () => {
   });
   assert.equal(result.text, '连接成功');
   assert.equal(messages[1].content, '请回复：连接成功');
+});
+
+test('模型发现可以走独立传输层，供 Web 端服务器代理复用', async () => {
+  let called = 0;
+  const service = new AiSummaryService({
+    modelsTransport: async () => {
+      called += 1;
+      return ['demo-a', 'demo-b'];
+    },
+  });
+  assert.deepEqual(await service.listModels(), ['demo-a', 'demo-b']);
+  assert.equal(called, 1);
 });

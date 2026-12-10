@@ -24,7 +24,7 @@ node --version
 ### 2.1 全局安装
 
 ```bash
-npm install -g --offline --no-audit --no-fund ./worktodo-v2.1.0.tgz
+npm install -g --offline --no-audit --no-fund ./worktodo-v2.2.0.tgz
 worktodo --version
 ```
 
@@ -36,7 +36,7 @@ worktodo --version
 
 ```bash
 mkdir worktodo-tools && cd worktodo-tools
-npm install --offline --no-audit --no-fund /path/to/worktodo-v2.1.0.tgz
+npm install --offline --no-audit --no-fund /path/to/worktodo-v2.2.0.tgz
 ./node_modules/.bin/worktodo --version
 ```
 
@@ -51,7 +51,7 @@ node ./node_modules/worktodo/cli/main.js --version
 解压 tarball 后也可以直接运行，适合受限环境：
 
 ```bash
-tar -xzf worktodo-v2.1.0.tgz
+tar -xzf worktodo-v2.2.0.tgz
 node package/cli/main.js --version
 node package/cli/main.js mcp --data-dir ./worktodo-data
 ```

@@ -32,6 +32,38 @@ function subtaskStatus(task) {
   return SUBTASK_STATUS_LABELS[task.lifecycle] ?? '待办';
 }
 
+function formatStamp(value) {
+  if (typeof value !== 'string' || value.length === 0) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+}
+
+/* 抽屉首屏先回答“这条任务现在是什么状态、什么时候创建或完成”，
+   再进入可编辑字段；时间只在存在时出现，不给新任务显示空白元信息。 */
+function taskMetaText(task) {
+  const parts = [subtaskStatus(task)];
+  if (task.lifecycle === 'completed') {
+    const completedAt = formatStamp(task.completedAt);
+    if (completedAt.length > 0) parts.push(`完成于 ${completedAt}`);
+  }
+  const createdAt = formatStamp(task.createdAt);
+  if (createdAt.length > 0) parts.push(`创建于 ${createdAt}`);
+  return parts.join(' · ');
+}
+
+function resourceKindLabel(resource) {
+  if (resource.type === 'url') return '网页链接';
+  if (resource.type === 'file') return `本地文件${resource.fileName ? ` · ${resource.fileName}` : ''}`;
+  return '文本片段';
+}
+
+function resourceSourceText(resource) {
+  if (resource.type === 'url') return resource.url ?? '';
+  if (resource.type === 'file') return resource.fileName ?? '';
+  return resource.content ?? '';
+}
+
 export function createTaskEditor({
   dialog,
   getCategories,
@@ -55,6 +87,7 @@ export function createTaskEditor({
 }) {
   const form = dialog.querySelector('form');
   const title = dialog.querySelector('[data-editor-title]');
+  const meta = dialog.querySelector('[data-editor-meta]');
   const message = dialog.querySelector('[data-editor-message]');
   const conflict = dialog.querySelector('[data-editor-conflict]');
   const saveState = dialog.querySelector('[data-editor-save-state]');
@@ -187,6 +220,13 @@ export function createTaskEditor({
 
   }
 
+  function renderMeta(task) {
+    if (meta === null) return;
+    const text = task === null ? '' : taskMetaText(task);
+    meta.textContent = text;
+    meta.hidden = text.length === 0;
+  }
+
   async function renderResources() {
     if (currentTask === null || resourceService === undefined) {
       setGroupVisible('resources', false);
@@ -200,7 +240,13 @@ export function createTaskEditor({
     resourceCount.textContent = String(items.length);
     resourceList.innerHTML = items.length === 0
       ? '<p class="empty">还没有关联资料。</p>'
-      : items.map((resource) => `<div class="editor-resource-row"><span><strong>${escapeHtml(resource.title)}</strong><small>${resource.type === 'url' ? '网页链接' : resource.type === 'file' ? `本地文件 · ${escapeHtml(resource.fileName)}` : '文本片段'}</small></span><button type="button" data-resource-detach="${escapeHtml(resource.id)}">解除关联</button></div>`).join('');
+      : items.map((resource) => {
+        const source = resourceSourceText(resource);
+        const openAction = resource.type === 'url' && resource.url
+          ? `<a class="editor-resource-row__open" data-resource-open href="${escapeHtml(resource.url)}" target="_blank" rel="noopener noreferrer">打开链接</a>`
+          : '';
+        return `<div class="editor-resource-row" data-resource-row="${escapeHtml(resource.id)}"><span class="editor-resource-row__body"><strong>${escapeHtml(resource.title)}</strong><small>${escapeHtml(resourceKindLabel(resource))}</small>${source.length > 0 ? `<span class="editor-resource-row__source">${escapeHtml(source)}</span>` : ''}</span><span class="editor-resource-row__actions">${openAction}<button type="button" data-resource-detach="${escapeHtml(resource.id)}">解除关联</button></span></div>`;
+      }).join('');
     renderGroupSummaries();
   }
 
@@ -387,6 +433,7 @@ export function createTaskEditor({
     anchorTaskId = null;
     trigger = document.activeElement;
     title.textContent = '新增任务';
+    renderMeta(null);
     closeLabel.textContent = '取消';
     submit.hidden = false;
     autosaveHint.hidden = true;
@@ -428,6 +475,7 @@ export function createTaskEditor({
     currentTemplate = null;
     trigger = sourceElement;
     title.textContent = task.title;
+    renderMeta(task);
     closeLabel.textContent = '关闭';
     submit.hidden = true;
     autosaveHint.hidden = false;
@@ -672,6 +720,11 @@ export function createTaskEditor({
   dialog.querySelector('[data-resource-add]').addEventListener('click', async (event) => {
     if (currentTask === null || openResourcePicker === undefined) return;
     await openResourcePicker(currentTask.id, event.currentTarget);
+    await renderResources();
+  });
+  dialog.querySelector('[data-resource-link-existing]')?.addEventListener('click', async (event) => {
+    if (currentTask === null || openResourcePicker === undefined) return;
+    await openResourcePicker(currentTask.id, event.currentTarget, { focus: 'existing' });
     await renderResources();
   });
   resourceList.addEventListener('click', async (event) => {

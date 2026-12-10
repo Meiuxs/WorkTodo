@@ -120,6 +120,7 @@
               <span class="sr-only" data-star-text>标记为星标</span>
             </label>
           </div>
+          <p class="editor-meta" data-editor-meta hidden></p>
           <div class="field-grid">
             <label class="field">计划日期<input name="scheduledDate" type="date"></label>
             <label class="field">优先级<select name="priority"><option value="none">无</option><option value="low">低</option><option value="medium">中</option><option value="high">高</option></select></label>
@@ -192,7 +193,7 @@
                 <section class="editor-resources" data-editor-resources>
                   <h3 class="sr-only">相关资料 <span data-resource-count>0</span></h3>
                   <div class="editor-resource-list" data-resource-list></div>
-                  <button type="button" class="button-secondary" data-resource-add>添加资料</button>
+                  <div class="editor-resource-actions"><button type="button" class="button-secondary" data-resource-add>添加资料</button><button type="button" class="button-text" data-resource-link-existing>关联已有资料</button></div>
                 </section>
               </details>
               <details class="editor-group" data-editor-group="subtasks" hidden>
@@ -291,7 +292,7 @@
         <p class="form-message" id="resource-picker-message" data-resource-message role="alert"></p>
         <div class="dialog-actions"><button type="button" data-resource-cancel>取消</button><button type="submit" class="button-primary">保存资料</button></div>
         <section class="resource-existing" data-resource-existing hidden>
-          <h3>关联已有资料</h3><div data-resource-existing-list></div>
+          <h3>关联已有资料</h3><label class="field">筛选已有资料<input type="search" data-resource-existing-search placeholder="按名称筛选" autocomplete="off"></label><div data-resource-existing-list></div>
         </section>
       </form>
     </dialog>

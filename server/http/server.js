@@ -93,7 +93,7 @@ function originAllowed(origin, port) {
   return origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}` || origin === `http://[::1]:${port}`;
 }
 
-export function createHttpServer({ repositories, version, staticRoot, commandHandler, backupHandler, aiHandler = null, limits = {} }) {
+export function createHttpServer({ repositories, version, staticRoot, commandHandler, backupHandler, aiHandler = null, aiModelsHandler = null, limits = {} }) {
   const token = randomBytes(32).toString('base64url');
   const rootDir = path.resolve(staticRoot);
   const rootPrefix = rootDir + path.sep;
@@ -285,6 +285,23 @@ export function createHttpServer({ repositories, version, staticRoot, commandHan
         if (totalLength > 60_000) throw new ValidationError('AI 消息过长');
         const result = await aiHandler({ messages });
         json(res, 200, { ok: true, result: result ?? null });
+        return;
+      }
+      if (pathname === '/api/v1/ai/models') {
+        if (req.method !== 'POST') {
+          json(res, 405, errorBody('METHOD', '只支持 POST'));
+          return;
+        }
+        if (req.headers['x-worktodo-token'] !== token) {
+          json(res, 401, errorBody('UNAUTHORIZED', '令牌无效'));
+          return;
+        }
+        if (aiModelsHandler === null) {
+          json(res, 503, errorBody('AI_DISABLED', '当前服务器没有启用 AI 代理'));
+          return;
+        }
+        const result = await aiModelsHandler();
+        json(res, 200, { ok: true, result: result ?? { models: [] } });
         return;
       }
       if (pathname.startsWith('/api/v1/backup/')) {

@@ -12,6 +12,8 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
   const message = dialog.querySelector('[data-resource-message]');
   const existing = dialog.querySelector('[data-resource-existing]');
   const existingList = dialog.querySelector('[data-resource-existing-list]');
+  const existingSearch = dialog.querySelector('[data-resource-existing-search]');
+  let availableExisting = [];
   let taskId = null;
   let trigger = null;
   let resolveOpen = null;
@@ -29,12 +31,32 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
     file.required = isFile;
   }
 
+  /* 已有资料可能很多：搜索只过滤候选行，不改变“已关联的不再出现”这一规则。 */
+  function renderExistingRows() {
+    const keyword = existingSearch.value.trim().toLowerCase();
+    const visible = availableExisting.filter((resource) => (
+      keyword.length === 0
+      || resource.title.toLowerCase().includes(keyword)
+      || resourceSource(resource).toLowerCase().includes(keyword)
+    ));
+    existing.hidden = availableExisting.length === 0;
+    existingList.innerHTML = visible.length === 0
+      ? '<p class="field-hint">没有匹配的资料。</p>'
+      : visible.map((resource) => `<button type="button" class="resource-existing-row" data-resource-existing-id="${escapeHtml(resource.id)}">${escapeHtml(resource.title)} <span>${resource.type === 'url' ? '网页链接' : resource.type === 'file' ? '本地文件' : '文本片段'}</span></button>`).join('');
+  }
+
+  function resourceSource(resource) {
+    if (resource.type === 'url') return resource.url ?? '';
+    if (resource.type === 'file') return resource.fileName ?? '';
+    return resource.content ?? '';
+  }
+
   async function renderExisting() {
     const resources = await resourceService.list();
     const attached = new Set((await resourceService.listForTask(taskId)).map((resource) => resource.id));
-    const available = resources.filter((resource) => !attached.has(resource.id));
-    existing.hidden = available.length === 0;
-    existingList.innerHTML = available.map((resource) => `<button type="button" class="resource-existing-row" data-resource-existing-id="${escapeHtml(resource.id)}">${escapeHtml(resource.title)} <span>${resource.type === 'url' ? '网页链接' : resource.type === 'file' ? '本地文件' : '文本片段'}</span></button>`).join('');
+    availableExisting = resources.filter((resource) => !attached.has(resource.id));
+    existingSearch.value = '';
+    renderExistingRows();
   }
 
   function reset() {
@@ -44,13 +66,16 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
     updateTypeFields();
   }
 
-  async function openForTask(nextTaskId, source = document.activeElement) {
+  async function openForTask(nextTaskId, source = document.activeElement, { focus = 'new' } = {}) {
     taskId = nextTaskId;
     trigger = source;
     reset();
     await renderExisting();
     dialog.showModal();
-    requestAnimationFrame(() => title.focus());
+    requestAnimationFrame(() => {
+      if (focus === 'existing' && availableExisting.length > 0) existingSearch.focus();
+      else title.focus();
+    });
     return new Promise((resolve) => { resolveOpen = resolve; });
   }
 
@@ -62,6 +87,11 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
   }
 
   type.addEventListener('change', updateTypeFields);
+  existingSearch.addEventListener('input', renderExistingRows);
+  // 搜索框在表单内：回车只用于结束输入，不能误触发“保存资料”。
+  existingSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') event.preventDefault();
+  });
   file.addEventListener('change', () => {
     if (file.files?.[0]?.name && title.value.trim().length === 0) title.value = file.files[0].name;
   });
