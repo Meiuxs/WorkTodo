@@ -1,6 +1,6 @@
 # WorkTodo UX 评审入口
 
-当前评审基线：`manifest.json` 版本 `2.2.0`，更新日期 `2026-12-10`。
+当前评审基线：`manifest.json` 版本 `2.2.1`，更新日期 `2026-12-10`。
 
 统一设计规范：[docs/superpowers/designs/2026-09-17-worktodo-ui-design.md](superpowers/designs/2026-09-17-worktodo-ui-design.md)。
 
@@ -133,7 +133,7 @@
 - [tests/e2e/ux-refactor.spec.js](../tests/e2e/ux-refactor.spec.js)：新增 UX 回归测试。
 - [tests/e2e/responsive.spec.js](../tests/e2e/responsive.spec.js)：窄屏与高缩放回归测试。
 - [src/styles/tokens.css](../src/styles/tokens.css)：运行时设计令牌与深色主题。
-- [manifest.json](../manifest.json)：当前扩展版本 `2.2.0`。
+- [manifest.json](../manifest.json)：当前扩展版本 `2.2.1`。
 
 ## 验证结果
 

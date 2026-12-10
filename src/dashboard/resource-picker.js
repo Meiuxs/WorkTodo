@@ -2,6 +2,8 @@ import { escapeHtml } from '../shared/ui.js';
 
 export function createResourcePicker({ dialog, resourceService, onChanged, onError, referenceFiles = true }) {
   const form = dialog.querySelector('[data-resource-form]');
+  const saveButton = form.querySelector('[type="submit"]');
+  let saveRequested = false;
   const type = dialog.querySelector('[data-resource-type]');
   const title = dialog.querySelector('[data-resource-title]');
   const url = dialog.querySelector('[data-resource-url]');
@@ -86,6 +88,12 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
     requestAnimationFrame(() => trigger?.focus());
   }
 
+  /* 文件选择器关闭时浏览器可能把回车补发到表单；只认保存按钮的显式激活，
+     避免选完文件后表单被隐式提交、弹窗直接关闭。 */
+  saveButton.addEventListener('click', () => {
+    saveRequested = true;
+    setTimeout(() => { saveRequested = false; }, 0);
+  });
   type.addEventListener('change', updateTypeFields);
   existingSearch.addEventListener('input', renderExistingRows);
   // 搜索框在表单内：回车只用于结束输入，不能误触发“保存资料”。
@@ -110,9 +118,9 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
   });
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (!saveRequested) return;
     message.textContent = '';
-    const submit = form.querySelector('[type="submit"]');
-    submit.disabled = true;
+    saveButton.disabled = true;
     try {
       let resource;
       if (type.value === 'url') resource = await resourceService.createUrl({ title: title.value, url: url.value, note: note.value });
@@ -136,7 +144,7 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
             : title;
       focusTarget?.focus();
     } finally {
-      submit.disabled = false;
+      saveButton.disabled = false;
     }
   });
   if (!referenceFiles) {

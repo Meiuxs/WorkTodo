@@ -11,6 +11,19 @@ test('Web 资料视图可创建 URL 资料', async ({ page, webApp }) => {
   await expect(page.getByText('需求链接', { exact: true })).toBeVisible();
 });
 
+test('资料表单中回车不会隐式提交并关闭弹窗', async ({ page, webApp }) => {
+  await page.goto(`${webApp.url}dashboard/#/resources`);
+  const dialog = page.locator('[data-resource-create-dialog]');
+  await page.getByRole('button', { name: '立即添加第一份资料' }).click();
+  await dialog.getByLabel('资料类型').selectOption('snippet');
+  await dialog.getByLabel('资料名称').fill('回车不关闭');
+  await dialog.locator('[data-resource-content]').fill('只输入内容，不点击保存');
+  await dialog.getByLabel('资料名称').press('Enter');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel('资料名称')).toHaveValue('回车不关闭');
+  await expect(dialog.getByRole('button', { name: '保存资料' })).toBeEnabled();
+});
+
 test('Web 上传文件资料时强制保存副本且不显示选择项', async ({ page, webApp }) => {
   await page.goto(`${webApp.url}dashboard/#/resources`);
   const dialog = page.locator('[data-resource-create-dialog]');
