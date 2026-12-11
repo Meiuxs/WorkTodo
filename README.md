@@ -51,6 +51,12 @@ node cli/main.js list today
 - 离线安装：`npm install -g --offline --no-audit --no-fund ./worktodo-v<version>.tgz`；安装后使用 `worktodo`、`worktodo mcp` 或 `worktodo serve`。需要 Node.js 24+，运行时零第三方依赖。
 - 包名 `worktodo` 与版本号来自 `manifest.json`；本仓库不依赖 npm registry，tarball 可直接拷贝到受限环境安装。
 
+### 发布物与使用文档
+
+- `npm run package:all` 依次生成浏览器扩展、服务器包、离线 npm 包，并把 `README.md`、`docs/cli-mcp-tutorial.md` 与 `LICENSE` 复制到 `dist/`。
+- 扩展 ZIP 仍只包含 `manifest.json` 与 `src/`；使用文档放在 `dist/` 中与压缩包并列，不进入扩展包。
+- 生成后分别用 `npm run verify:package`、`npm run verify:package:server`、`npm run verify:npm` 校验。
+
 ### 目录备份
 
 - `worktodo export --dir <目录>` 生成目录备份：`backup.json` 保存任务与资料元数据，`blobs/` 保存文件副本。

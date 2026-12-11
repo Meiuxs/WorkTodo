@@ -1,6 +1,6 @@
 {
   "name": "worktodo",
-  "version": "2.2.1",
+  "version": "2.2.2",
   "private": true,
   "type": "module",
   "engines": { "node": ">=24" },
@@ -9,7 +9,8 @@
     "package": "node scripts/package.mjs",
     "package:server": "node scripts/package-server.mjs",
     "package:npm": "node scripts/package-npm.mjs",
-    "package:all": "npm run package && npm run package:server && npm run package:npm",
+    "package:docs": "node scripts/package-docs.mjs",
+    "package:all": "npm run package && npm run package:server && npm run package:npm && npm run package:docs",
     "release:archive": "npm run package:all && npm run verify:package && npm run verify:package:server && npm run verify:npm && node scripts/release-archive.mjs",
     "verify:release": "node scripts/verify-release-archive.mjs",
     "verify:package": "node scripts/verify-package.mjs",
