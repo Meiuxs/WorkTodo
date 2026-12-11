@@ -29,3 +29,16 @@ export function runViewAction(action, { signal = null, onError = () => {} } = {}
 export function restoreFocus(element) {
   element?.focus();
 }
+
+/* 多字段表单里回车只结束当前输入，不提交表单。
+   浏览器对隐式提交会同时在默认按钮上补发 click，单靠按钮点击标记拦不住；
+   在 keydown 阶段拦住文本类输入的回车，才能避免弹窗被意外关闭。 */
+export function preventEnterSubmit(form) {
+  form.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const target = event.target;
+    if (target?.tagName !== 'INPUT') return;
+    if (['checkbox', 'radio', 'file', 'button', 'submit'].includes(target.type)) return;
+    event.preventDefault();
+  });
+}

@@ -1,4 +1,4 @@
-import { escapeHtml } from '../shared/ui.js';
+import { escapeHtml, preventEnterSubmit } from '../shared/ui.js';
 
 export function createResourcePicker({ dialog, resourceService, onChanged, onError, referenceFiles = true }) {
   const form = dialog.querySelector('[data-resource-form]');
@@ -90,16 +90,13 @@ export function createResourcePicker({ dialog, resourceService, onChanged, onErr
 
   /* 文件选择器关闭时浏览器可能把回车补发到表单；只认保存按钮的显式激活，
      避免选完文件后表单被隐式提交、弹窗直接关闭。 */
+  preventEnterSubmit(form);
   saveButton.addEventListener('click', () => {
     saveRequested = true;
     setTimeout(() => { saveRequested = false; }, 0);
   });
   type.addEventListener('change', updateTypeFields);
   existingSearch.addEventListener('input', renderExistingRows);
-  // 搜索框在表单内：回车只用于结束输入，不能误触发“保存资料”。
-  existingSearch.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') event.preventDefault();
-  });
   file.addEventListener('change', () => {
     if (file.files?.[0]?.name && title.value.trim().length === 0) title.value = file.files[0].name;
   });

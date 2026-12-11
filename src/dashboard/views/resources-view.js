@@ -1,4 +1,4 @@
-import { escapeHtml, runViewAction } from '../../shared/ui.js';
+import { escapeHtml, preventEnterSubmit, runViewAction } from '../../shared/ui.js';
 import { ValidationError } from '../../domain/errors.js';
 import { emptyStateArt } from '../empty-state-art.js';
 
@@ -157,6 +157,7 @@ export function createResourcesView({ root, resourceService, query, onError, con
       createForm.querySelector('[data-resource-cancel]').addEventListener('click', () => createDialog.close());
       /* 资料表单字段多，回车只应结束输入或确认下拉，不能隐式提交并关闭弹窗。
          文件选择器关闭时浏览器可能把回车补发到表单，因此只认保存按钮的显式点击/键盘激活。 */
+      preventEnterSubmit(createForm);
       let saveRequested = false;
       resourceSubmit.addEventListener('click', () => {
         saveRequested = true;
