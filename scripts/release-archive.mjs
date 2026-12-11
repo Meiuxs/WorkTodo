@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 import {
+  archiveMatches,
   artifactFileNames,
+  assertSemanticVersion,
   formatSha256Sums,
   parseSha256Sums,
 } from './release-archive-lib.mjs';
@@ -28,7 +30,7 @@ const packageJson = JSON.parse(await readFile(path.join(repoRoot, 'package.json'
 if (packageJson.version !== manifest.version) {
   throw new Error(`package.json 版本 ${packageJson.version} 与 manifest.json 版本 ${manifest.version} 不一致。`);
 }
-const version = manifest.version;
+const version = assertSemanticVersion(manifest.version);
 
 const existingTag = (await git(['tag', '--list', `v${version}`])).trim();
 if (existingTag !== '') {
@@ -58,16 +60,32 @@ const releaseRoot = path.join(repoRoot, 'release');
 const targetDirectory = path.join(releaseRoot, `v${version}`);
 const sums = artifacts.map(({ name, sha256: hash }) => ({ name, sha256: hash }));
 
-let existingSums = null;
+let existingArchive = null;
 try {
-  existingSums = parseSha256Sums(await readFile(path.join(targetDirectory, 'SHA256SUMS'), 'utf8'));
+  const entries = await readdir(targetDirectory);
+  const existingSums = parseSha256Sums(await readFile(path.join(targetDirectory, 'SHA256SUMS'), 'utf8'));
+  const existingBuildInfo = JSON.parse(await readFile(path.join(targetDirectory, 'build-info.json'), 'utf8'));
+  const existingFiles = [];
+  for (const name of Object.values(names)) {
+    const filePath = path.join(targetDirectory, name);
+    const data = await readFile(filePath);
+    const info = await stat(filePath);
+    existingFiles.push({ name, size: info.size, sha256: sha256(data) });
+  }
+  existingArchive = {
+    version,
+    entries,
+    sums: existingSums,
+    buildInfo: existingBuildInfo,
+    files: existingFiles,
+  };
 } catch (error) {
-  if (error.code !== 'ENOENT') throw error;
+  if (error.code !== 'ENOENT') {
+    console.warn(`现有归档不完整，将重建：${error.message}`);
+  }
 }
 
-if (existingSums !== null
-  && existingSums.length === sums.length
-  && sums.every(({ name, sha256: hash }) => existingSums.some((entry) => entry.name === name && entry.sha256 === hash))) {
+if (existingArchive !== null && archiveMatches(existingArchive)) {
   console.log(`release/v${version} 已是最新`);
   process.exit(0);
 }

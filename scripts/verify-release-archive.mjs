@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import {
   archiveFileNames,
   artifactFileNames,
+  assertSemanticVersion,
   parseSha256Sums,
 } from './release-archive-lib.mjs';
 
@@ -19,7 +20,7 @@ const packageJson = JSON.parse(await readFile(path.join(repoRoot, 'package.json'
 if (packageJson.version !== manifest.version) {
   throw new Error(`package.json 版本 ${packageJson.version} 与 manifest.json 版本 ${manifest.version} 不一致。`);
 }
-const version = manifest.version;
+const version = assertSemanticVersion(manifest.version);
 const directory = path.join(repoRoot, 'release', `v${version}`);
 
 let entries;

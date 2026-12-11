@@ -1,0 +1,3 @@
+release/**/SHA256SUMS text eol=lf
+*.zip binary
+*.tgz binary

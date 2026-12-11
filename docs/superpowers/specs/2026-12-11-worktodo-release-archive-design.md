@@ -53,7 +53,7 @@ release/
 新增 npm scripts：
 
 - `package:all`：依次运行 `package`、`package:server`、`package:npm`，产物仍在 `dist/`。
-- `release:archive`：运行 `package:all`、三个既有 `verify:*`，再执行 `scripts/archive-release.mjs`，把产物归档到 `release/v<manifest.version>/`。
+- `release:archive`：运行 `package:all`、三个既有 `verify:*`，再执行 `scripts/release-archive.mjs`，把产物归档到 `release/v<manifest.version>/`。
 - `verify:release`：执行 `scripts/verify-release-archive.mjs`，校验当前 `manifest.json` 版本对应归档目录的完整性与哈希。
 
 发布流程相应变为：
@@ -64,7 +64,7 @@ release/
 4. 打 tag、推送、创建 Release，附件直接取 `release/v<version>/` 下的三个文件
 5. `npm run verify:release` 可在提交前后任一时点复核
 
-### archive-release.mjs
+### release-archive.mjs
 
 1. 读取 `manifest.json`，校验三段式版本号。
 2. 确认 `dist/` 下三个产物存在，且文件名与版本号一致。

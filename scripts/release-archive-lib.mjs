@@ -1,5 +1,13 @@
 const SHA256_PATTERN = /^[0-9a-f]{64}$/;
 const SUM_LINE_PATTERN = /^([0-9a-f]{64})  (.+)$/;
+const SEMANTIC_VERSION_PATTERN = /^\d+\.\d+\.\d+$/;
+
+export function assertSemanticVersion(version) {
+  if (!SEMANTIC_VERSION_PATTERN.test(version)) {
+    throw new Error(`版本号必须是三段式语义化版本：${version}`);
+  }
+  return version;
+}
 
 export function artifactFileNames(version) {
   return {
@@ -28,7 +36,7 @@ export function formatSha256Sums(entries) {
 
 export function parseSha256Sums(text) {
   const entries = [];
-  for (const line of text.split('\n')) {
+  for (const line of text.replaceAll('\r\n', '\n').split('\n')) {
     if (line === '') continue;
     const match = SUM_LINE_PATTERN.exec(line);
     if (match === null) {
@@ -40,4 +48,34 @@ export function parseSha256Sums(text) {
     throw new Error('SHA256SUMS 格式无效：文件为空');
   }
   return entries;
+}
+
+export function archiveMatches({ version, entries, sums, buildInfo, files }) {
+  const expectedEntries = archiveFileNames(version).sort();
+  const actualEntries = [...entries].sort();
+  if (actualEntries.length !== expectedEntries.length
+    || !expectedEntries.every((name, index) => actualEntries[index] === name)) {
+    return false;
+  }
+
+  const artifactNames = Object.values(artifactFileNames(version));
+  if (sums.length !== artifactNames.length
+    || !artifactNames.every((name) => sums.some((entry) => entry.name === name))) {
+    return false;
+  }
+  if (buildInfo === null || typeof buildInfo !== 'object' || buildInfo.version !== version) {
+    return false;
+  }
+  if (!Array.isArray(buildInfo.files) || buildInfo.files.length !== artifactNames.length) {
+    return false;
+  }
+
+  return artifactNames.every((name) => {
+    const actual = files.find((file) => file.name === name);
+    if (actual === undefined) return false;
+    const sum = sums.find((entry) => entry.name === name);
+    if (sum.sha256 !== actual.sha256) return false;
+    const info = buildInfo.files.find((entry) => entry.name === name);
+    return info !== undefined && info.sha256 === actual.sha256 && info.size === actual.size;
+  });
 }
