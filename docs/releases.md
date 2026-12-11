@@ -2,7 +2,7 @@
 
 `manifest.json` 的 `version` 是扩展发布版本的唯一来源，`package.json` 的版本号不作为扩展包版本依据。版本升级规则、发布步骤和命名约束见 [`AGENTS.md`](../AGENTS.md) 的「版本与 GitHub 发布」一节。
 
-每个版本记录六项：版本号、变更摘要、测试结果、包文件名、GitHub Release 链接、tag 名称。包体积与 sha256 取自 GitHub Release 附件；回填时已核对本地 `dist/` 下的同名压缩包与附件逐字节一致。
+每个版本记录六项：版本号、变更摘要、测试结果、包文件名、GitHub Release 链接、tag 名称。从下一个发布版本起，三个离线包归档在 `release/v<version>/` 并随代码提交；历史版本不回填。包体积与 sha256 以本地归档为准，并与 GitHub Release 附件逐字节核对。此前版本的记录取自 Release 附件与本地 `dist/` 构建产物。
 
 ## v2.2.1
 

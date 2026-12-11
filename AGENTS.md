@@ -50,6 +50,9 @@
 - 修改运行时代码或 `manifest.json` 后，先运行 `npm test`，再运行 `npm run package`。
 - 使用 `npm run package:npm` 生成可离线安装的 npm 包 `dist/worktodo-v<version>.tgz`；包内只包含 `cli/`、`mcp/`、`server/`、共享 `src/`、`LICENSE`、`README.md` 与 `docs/cli-mcp-tutorial.md`，不得包含测试、`node_modules` 或开发工具。
 - 使用 `npm run verify:npm` 校验离线安装、CLI 命令、MCP 握手与工具调用，并确认 MCP stdout 只有协议消息。修改打包脚本或 CLI/MCP 后必须运行该验证。
+- 使用 `npm run package:all` 依次生成扩展包、服务器包与离线 npm 包到 `dist/`。
+- 使用 `npm run release:archive` 在打包与三个校验之后归档到 `release/v<version>/`；同版本内容一致时不重写，未打 tag 前允许覆盖。使用 `npm run verify:release` 复核当前版本归档的完整性与哈希。
+- `release/` 随代码提交进 Git，是分发与留档来源；`dist/` 只是构建临时目录。历史版本不回填。
 
 ## 多运行时
 
@@ -85,12 +88,13 @@
   - `MINOR`（例如 `1.6.0`）：新增向后兼容的用户功能、页面能力或数据展示能力。
   - `MAJOR`（例如 `2.0.0`）：包含不兼容变更，例如数据结构无法平滑迁移、核心行为改变、权限模型改变或需要用户重新配置。
 - 每次发布必须同时完成以下事项：
-  1. 更新 `manifest.json` 版本号，并运行 `npm test` 与 `npm run package`。
-  2. 确认只包含本次任务相关的改动，用中文提交信息提交代码。
+  1. 更新 `manifest.json` 版本号，并运行 `npm test` 与 `npm run release:archive`（该命令包含三个离线包的打包与校验）。
+  2. 确认只包含本次任务相关的改动，用中文提交信息把代码与 `release/v<version>/` 一起提交。
   3. 将提交推送到 GitHub 默认分支。
   4. 创建与版本号一致的带注释 tag，名称为 `v<version>`（例如 `v1.5.0`），注释主题为 `WorkTodo v<version>：<变更摘要>`（摘要一句话概括本次主题、不加句号，例如 `WorkTodo v1.6.1：统一 UX 术语、空状态与无障碍交互`），并推送到 GitHub。
-  5. 在 GitHub Releases 页面创建 Release，标题为 `WorkTodo v<version>`（与 tag 注释同一格式），上传 `dist/WorkTodo-v<version>.zip`，并填写本次变更说明。
+  5. 在 GitHub Releases 页面创建 Release，标题为 `WorkTodo v<version>`（与 tag 注释同一格式），上传 `release/v<version>/` 下的三个离线包，并填写本次变更说明。
   6. 发布后核对默认分支提交、tag、Release 和附件名称/版本号一致，并确认工作区干净。
+- 归档必须先于打 tag；已打 `v<version>` tag 的版本不得覆盖归档，包内容有变化必须升级版本号，保证 tag、代码与 Release 附件一致。
 - 发布记录至少包含版本号、变更摘要、测试结果、包文件名、GitHub Release 链接和 tag 名称；后续发布不得复用已有版本号、tag 或 Release。
 
 ## Git 提交规范

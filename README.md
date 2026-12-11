@@ -93,6 +93,13 @@ claude mcp add worktodo -- worktodo mcp
 - 扩展使用 `optional_host_permissions`，首次保存、测试或获取模型时才会按具体服务地址请求访问权限；纯 HTTP 内网地址同样可用。不授权时总结页会给出明确提示和设置入口。Web 端由本机服务器代理请求，API Key 保存在服务器数据目录，设置接口不返回明文 Key；用户主动导出的备份仍按原有备份格式包含设置。
 - 未配置、未启用、无数据、生成中、失败和完成等状态都在总结页内就地反馈，并保留重试、停止、复制和前往设置的恢复路径。
 
+## 离线包归档
+
+- 每个发布版本的三个离线包归档在 `release/v<version>/`，随代码提交进 Git：扩展包 `WorkTodo-v<version>.zip`、服务器包 `WorkTodo-Server-v<version>.zip`、离线 npm 包 `worktodo-v<version>.tgz`，以及 `SHA256SUMS` 和 `build-info.json`。
+- `npm run release:archive` 会打包三个离线包、运行既有校验并归档；同版本重复执行时哈希一致则跳过写入，有变化才刷新。`npm run verify:release` 复核当前版本的归档完整性与哈希。
+- 已打 `v<version>` tag 的版本不允许覆盖归档，包内容有变化必须升级版本号。历史版本不回填，归档从下一个发布版本开始。
+- `dist/` 只是构建临时目录并被 Git 忽略；`release/` 才是分发与留档来源。带到内网时拷贝整个 `release/v<version>/` 目录即可，详细说明见 [release/README.md](release/README.md)。
+
 ## UI 设计规范
 
 - 设计规范：[WorkTodo v1.5 UX/UI 设计规范](docs/superpowers/designs/2026-09-17-worktodo-ui-design.md)。这里维护用户任务流、信息架构、视觉令牌、Popup、任务编辑抽屉、确认对话框、Toast、响应式和无障碍约束。
